@@ -1,0 +1,9 @@
+video_shots/
+assets_raw/
+tmp_shots/
+HANDOVER.md
+
+node_modules/
+dist/
+__pycache__/
+*.blend1
