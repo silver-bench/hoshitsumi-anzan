@@ -751,4 +751,5 @@ def main():
     print("WROTE", OUT, os.path.getsize(OUT))
 
 
-main()
+if __name__ == "__main__":
+    main()
