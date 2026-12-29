@@ -1,2 +1,95 @@
-// 起動確認用の仮実装
-window.__gameReady = true;
+// 起動と進行。core / render / ui をつなぐのはここだけ。
+import { CHARACTERS, createGame, MAX_DELTA } from './core/index.js';
+import { createRender } from './render/index.js';
+import { createDebugHud } from './ui/debugHud.js';
+import { createUI } from './ui/index.js';
+import { createSound } from './ui/sound.js';
+
+const READY_TIME = 1.0; // 「よーく みてね」の長さ
+const root = document.querySelector('#app');
+const loading = document.querySelector('#loading');
+
+async function boot() {
+  const game = createGame();
+  const sound = createSound();
+  let render = null;
+  let timer = 0; // ready / correct から次へ進むまでの残り秒
+  let special = null; // submitAnswer の間に届いたイベントをまとめる
+
+  const ui = createUI({
+    root, game, sound,
+    actions: {
+      start: (settings) => game.startSet(settings),
+      submit: (text) => submit(text),
+      next: () => game.next(),
+      end: () => game.endSet(),
+      overview: (on) => render?.setOverview(on),
+    },
+  });
+
+  function submit(text) {
+    special = { answer: null, milestone: false };
+    game.submitAnswer(text);
+    const { answer, milestone } = special;
+    special = null;
+    if (!answer) return;
+    const big = milestone || answer.exactZero || answer.combo % 5 === 0;
+    render.correct({ tower: game.slot.tower, combo: answer.combo, big, onLand: sound.land });
+    if (big) sound.fanfare();
+    else sound.correct(answer.combo);
+    timer = milestone ? 3.1 : big ? 2.7 : 1.6;
+  }
+
+  game.on('answer:correct', (e) => { if (special) special.answer = e; });
+  game.on('milestone', () => { if (special) special.milestone = true; });
+
+  render = await createRender(ui.stage, CHARACTERS);
+  game.on('layer', ({ layer }) => render.setLayer(layer));
+  game.on('answer:incorrect', () => render.incorrect());
+  game.on('slot', () => render.showSlot(game.slot));
+  game.on('appearance', (e) => render.setAppearance(e));
+  game.on('phase', ({ phase }) => {
+    if (phase === 'ready') timer = READY_TIME;
+    if (phase === 'ready' || phase === 'flashing') render.setMood('watch');
+    else if (phase === 'answering') render.setMood('think');
+    else if (phase === 'idle' || phase === 'complete') render.setMood('idle');
+  });
+  render.showSlot(game.slot);
+
+  const hud = createDebugHud(root, () => render.stats);
+  if (new URLSearchParams(location.search).get('debug') === '1') window.__hoshitsumi = { game, render };
+
+  let last = performance.now();
+  let first = true;
+  const frame = (now) => {
+    const raw = Math.max(0, (now - last) / 1000);
+    last = now;
+    const dt = Math.min(raw, MAX_DELTA);
+    if (!ui.paused) {
+      if (game.phase === 'ready' || game.phase === 'correct') {
+        timer -= dt;
+        if (timer <= 0) {
+          if (game.phase === 'ready') game.beginFlash();
+          else game.next();
+        }
+      }
+      game.tick(dt);
+    }
+    render.update(dt);
+    render.watchPace(raw);
+    hud(raw);
+    if (first) {
+      first = false;
+      loading.classList.add('done');
+      setTimeout(() => loading.remove(), 500);
+      window.__gameReady = true;
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+boot().catch((e) => {
+  console.error(e);
+  loading.textContent = 'よみこめませんでした。ページを ひらきなおしてください。';
+});

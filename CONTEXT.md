@@ -95,19 +95,18 @@
 - `音ON/OFF` を常設
 
 ## 8. 未確定事項（該当部分の実装前に決める）
-- 色変え・帽子・リングの具体的な見た目
 - 400m以降に新パーツを追加するか（追加は `src/core/config.js` の `UNLOCKS` 末尾へ）
-- iPhone / iPad 実機確認の接続手順、GitHub Pages の公開時期
+- iPhone / iPad 実機確認の接続手順
 
 ## 9. 開発環境（2026-12-29）
 - Git 2.56.1、Node.js 26.15.1 (LTS) / npm 11.21.3、Blender 5.3.1（内蔵 Python 3.13.13）
 - システム Python はなし
-- ビルド: Vite。`base: './'`（GitHub Pages を想定した相対パス）、`publicDir: 'assets_web'`（GLBは `chars/xxx.glb` で参照）
+- ビルド: Vite。`base: './'`（GitHub Pages 用の相対パス。`main` へのプッシュで `.github/workflows/deploy.yml` が自動公開）、`publicDir: 'assets_web'`（GLBは `chars/xxx.glb`、Dracoデコーダは `draco/` で参照。three を更新したら `node_modules/three/examples/jsm/libs/draco/gltf/` から `assets_web/draco/` へコピーし直す）
 - ブラウザ確認: `playwright-core` + Windows の Edge（`channel: 'msedge'`）。ブラウザの追加DLはしない
-- コマンド: `npm run dev`（LAN公開）/ `npm run build` / `npm run preview` / `npm run smoke` / `npm test`（`src/core/` の自動テスト。追加パッケージなし）
+- コマンド: `npm run dev`（LAN公開）/ `npm run build` / `npm run preview` / `npm run smoke` / `npm run shots`（3画面の撮影と実測）/ `npm test`（`src/core/` の自動テスト。追加パッケージなし）
 - 参照画像は正面を基準に素直なソフビ造形として解釈（横・背面は必要なら追加）
 
 ## 10. 現状と次の作業
-- 完了: キャラGLB 3体、`src/core/`（状態・出題・セーブ）と自動テスト
-- `src/main.js` は起動確認用の仮実装。描画・UI・音・デバッグHUDは未実装
-- 次: Phase 2B（3体GLB組み込み + 描画 + UI + 音）
+- 完了: キャラGLB 3体、`src/core/`、`src/render/`、`src/ui/`（音を含む）。ひと通り遊べる初版
+- 着せ替えの見た目（初版）: 色変え = 肌の色相だけ回転（目・チーク・くちばしは変えない）/ 帽子 = 紫のシルクハット＋金の星 / リング = 体の周りを回るクリスタルの輪
+- 次: iPhone / iPad 実機確認

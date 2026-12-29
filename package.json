@@ -8,6 +8,7 @@
     "build": "vite build",
     "preview": "vite preview --host",
     "smoke": "node scripts/smoke.mjs",
+    "shots": "node scripts/shots.mjs",
     "test": "node --test \"tests/**/*.test.js\""
   },
   "dependencies": {
