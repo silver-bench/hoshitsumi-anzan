@@ -1,14 +1,23 @@
 // ゲーム進行。render / ui はこの公開APIとイベントだけを使う。
-import { CHAR_DISPLAYS, CHARACTERS, LAYERS, UNLOCKS } from './config.js';
-import { applyCorrect, applyIncorrect, normalizeEquipped } from './progress.js';
+import { CHAR_DISPLAYS, CHARACTERS, LAYERS, SPEED_LEVELS, UNLOCKS } from './config.js';
+import { normalizeItems } from './items.js';
+import {
+  ACTION_RANDOM, applyLegacyPart, canWear, legacyEquipped, normalizeOutfit, pickAction,
+} from './outfit.js';
+import { applyBlock, applyCorrect, applyIncorrect } from './progress.js';
 import { generateQuestion } from './questions.js';
+import { ITEM_SLOTS, STAGES } from './roadmap.js';
 import { createSaveStore } from './save.js';
 import { isEndless, normalizeSettings } from './settings.js';
+import {
+  createSpeedSession, normalizeSpeedSettings, speedBaseGain, speedRecord, updateSpeedRecord,
+} from './speed.js';
 import { createTimeline } from './timeline.js';
 
 /**
  * phase: idle → ready → flashing → answering → correct | confirm → ready … → complete
  * confirm は不正解後の「つぎへ」待ち。correct も演出が終わったら next() で進める。
+ * スピード計算は startSpeed() で idle / complete → speed → complete（ready などは通らない）。
  */
 export function createGame({ store = createSaveStore(), rng = Math.random } = {}) {
   const listeners = new Map();
@@ -19,6 +28,8 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
   let question = null;
   let timeline = null;
   let result = { answered: 0, correct: 0 };
+  let session = null; // スピード計算の進行中だけ
+  let recordBefore = null; // スピード計算を始めたときの自己ベスト
 
   const emit = (type, detail = {}) => {
     for (const fn of [...(listeners.get(type) ?? [])]) fn(detail);
@@ -30,6 +41,26 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
   const commit = (next) => {
     slot = next;
     store.save(slotNumber, slot);
+  };
+  const changeOutfit = (outfit) => {
+    const next = normalizeOutfit(outfit, slot.unlocks.parts);
+    commit(Object.freeze({ ...slot, outfit: next, equipped: legacyEquipped(next) }));
+    emitAppearance();
+  };
+  const emitAppearance = () =>
+    emit('appearance', {
+      equipped: slot.equipped,
+      charDisplay: slot.charDisplay,
+      outfit: slot.outfit,
+      action: slot.action,
+    });
+  /** ブロックを積んだ結果の節目と解放を知らせる（両モード共通） */
+  const emitProgress = ({ slot: { layer, stage }, ...outcome }) => {
+    for (const m of outcome.milestones) emit('milestone', { altitude: m });
+    if (outcome.layerChanged) emit('layer', { layer, id: LAYERS[layer] });
+    for (const id of outcome.newParts) emit('unlock', UNLOCKS.find((u) => u.id === id));
+    if (outcome.stageChanged) emit('stage', { stage, ...STAGES[stage] });
+    for (const reward of outcome.rewards) emit('reward', reward);
   };
   const prepare = () => {
     question = generateQuestion(settings, rng);
@@ -43,7 +74,72 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     emit('phase', { phase });
     emit('set:end', { ...result, completed });
   };
+  const finishSpeed = (completed) => {
+    const { settings: played, answered, correct, maxCombo } = session.state;
+    session = null;
+    const best = speedRecord(slot.speed, played);
+    const summary = {
+      settings: played,
+      answered,
+      correct,
+      maxCombo,
+      best,
+      isBestCorrect: best.correct > recordBefore.correct,
+      isBestCombo: best.combo > recordBefore.combo,
+      completed,
+    };
+    phase = 'complete';
+    emit('phase', { phase });
+    emit('speed:end', summary);
+  };
+  const tickSpeed = (delta) => {
+    const current = session;
+    for (const type of current.tick(delta)) {
+      if (session !== current) return; // 受け手が中断した場合
+      if (type === 'end') finishSpeed(true);
+      else emit('speed:burst:end');
+    }
+  };
+  const judgeSpeed = (outcome) => {
+    if (outcome === null) return null;
+    const { isCorrect, given, question: asked, seconds, combo, inBurst } = outcome;
+    const { settings: played, ...state } = session.state;
+    const { answer, expression, exactZero } = asked;
+    if (!isCorrect) {
+      emit('speed:incorrect', { given, answer, expression, lostCombo: outcome.lostCombo, next: state.question });
+      return false;
+    }
+    const applied = applyBlock(slot, {
+      mode: asked.op,
+      base: speedBaseGain(played.level, seconds),
+      points: SPEED_LEVELS[played.level].points,
+      combo,
+      answer,
+      inBurst,
+      // 1問ごとに記録するので、途中でタブを閉じても自己ベストが残る
+      changes: { speed: updateSpeedRecord(slot.speed, played, state) },
+    });
+    commit(applied.slot);
+    emit('speed:correct', {
+      answer,
+      expression,
+      exactZero,
+      block: applied.block,
+      blockIndex: applied.slot.tower.length - 1,
+      altitude: applied.slot.altitude,
+      breakdown: applied.breakdown,
+      combo,
+      gauge: state.gauge,
+      burst: state.burst,
+      extended: outcome.extended,
+      next: state.question,
+    });
+    if (outcome.burstStarted) emit('speed:burst:start', { ...state.burst });
+    emitProgress(applied);
+    return true;
+  };
   const openSlot = (n) => {
+    session = null;
     slotNumber = n;
     ({ data: slot, status: loadStatus } = store.load(n));
     settings = slot.settings;
@@ -81,6 +177,10 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     get flash() {
       return timeline?.current ?? null;
     },
+    /** スピード計算の状態（残り時間・問題・コンボ・ゲージ・バースト）。進行中でなければ null */
+    get speed() {
+      return session?.state ?? null;
+    },
     get persistent() {
       return store.persistent;
     },
@@ -94,6 +194,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
 
     /** セット開始。省略した項目は前回の設定を引き継ぐ */
     startSet(changes = {}) {
+      session = null;
       settings = normalizeSettings({ ...slot.settings, ...changes });
       commit(Object.freeze({ ...slot, settings }));
       result = { answered: 0, correct: 0 };
@@ -109,6 +210,10 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
 
     /** 毎フレーム呼ぶ。delta は秒 */
     tick(delta) {
+      if (session) {
+        tickSpeed(delta);
+        return;
+      }
       if (phase !== 'flashing') return;
       for (const { phase: part, index } of timeline.tick(delta)) {
         if (part === 'show') {
@@ -142,9 +247,9 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
       }
 
       result.correct += 1;
-      const outcome = applyCorrect(slot, settings);
+      const outcome = applyCorrect(slot, settings, answer);
       commit(outcome.slot);
-      const { altitude, combo, layer, tower } = outcome.slot;
+      const { altitude, combo, tower } = outcome.slot;
       phase = 'correct';
       emit('phase', { phase });
       emit('answer:correct', {
@@ -155,10 +260,9 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
         blockIndex: tower.length - 1,
         altitude,
         combo,
+        breakdown: outcome.breakdown,
       });
-      for (const m of outcome.milestones) emit('milestone', { altitude: m });
-      if (outcome.layerChanged) emit('layer', { layer, id: LAYERS[layer] });
-      for (const id of outcome.newParts) emit('unlock', UNLOCKS.find((u) => u.id === id));
+      emitProgress(outcome);
       return true;
     },
 
@@ -172,10 +276,38 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
 
     /** セットを途中で終える（エンドレスの終了もこれ）。出題中の問題は数えず、コンボも変えない */
     endSet() {
+      if (session) {
+        finishSpeed(false);
+        return true;
+      }
       if (phase === 'idle' || phase === 'complete') return false;
       finish(false);
       return true;
     },
+
+    /**
+     * スピード計算を始める（その瞬間から60秒）。省略した項目は前回の設定を引き継ぐ。
+     * カウントダウンなどの前置きは、呼ぶ前に済ませる。フラッシュ暗算のコンボには触れない
+     */
+    startSpeed(changes = {}) {
+      const next = normalizeSpeedSettings({ ...slot.speed.settings, ...changes });
+      question = null;
+      timeline = null;
+      commit(Object.freeze({ ...slot, speed: Object.freeze({ ...slot.speed, settings: next }) }));
+      recordBefore = speedRecord(slot.speed, next);
+      session = createSpeedSession(next, rng);
+      setPhase('speed');
+    },
+    /** タブが隠れた・メニューを開いたときに true、戻ったら false。停止中は回答も受け付けない */
+    setSpeedPaused(on) {
+      if (!session) return false;
+      session.setPaused(on);
+      return true;
+    },
+    /** 入力中の数字。autoSubmit がONで桁数がそろえば判定して true / false、それ以外は null */
+    inputSpeed: (text) => (session ? judgeSpeed(session.input(text)) : null),
+    /** 「OK」での答え合わせ。受け付けられなければ null */
+    submitSpeed: (text) => (session ? judgeSpeed(session.submit(text)) : null),
 
     listSlots: () => store.list(),
     /** スロット切替。進行中のセットは破棄する */
@@ -188,21 +320,44 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
       if (n === slotNumber) openSlot(n);
     },
 
-    /** 着せ替え。未解放・不明な指定は false */
+    /** 着せ替え4枠（color / hat / face / back）。外すときは 'basic' / 'none'。未解放・不明な指定は false */
+    setOutfit(character, part, id) {
+      if (!CHARACTERS.includes(character) || !canWear(part, id, slot.unlocks.parts)) return false;
+      changeOutfit({ ...slot.outfit, [character]: { ...slot.outfit[character], [part]: id } });
+      return true;
+    },
+    /** 特殊アイテム（plus / boost）。外すときは null。次の正解から効く */
+    setItem(itemSlot, id) {
+      if (!ITEM_SLOTS.includes(itemSlot)) return false;
+      const items = normalizeItems({ ...slot.items, [itemSlot]: id }, slot.unlocks.items);
+      if (items[itemSlot] !== id) return false;
+      commit(Object.freeze({ ...slot, items }));
+      emit('items', { items });
+      return true;
+    },
+    /** 'random'（おまかせ）か、解放済みアクションの id（お気に入り固定） */
+    setAction(action) {
+      if (action !== ACTION_RANDOM && !slot.unlocks.actions.includes(action)) return false;
+      commit(Object.freeze({ ...slot, action }));
+      emitAppearance();
+      return true;
+    },
+    /** 今回演じるアクション { id, label, actor }。未解放なら null */
+    pickAction: () => pickAction(slot, rng),
+
+    /** 旧3パーツ（color / hat / ring）のON/OFF。Phase 3B/3C までの互換用 */
     setEquipped(character, part, on) {
       if (!CHARACTERS.includes(character) || !slot.unlocked.includes(part)) return false;
-      const wanted = {
-        ...slot.equipped,
-        [character]: { ...slot.equipped[character], [part]: on === true },
-      };
-      commit(Object.freeze({ ...slot, equipped: normalizeEquipped(wanted, slot.unlocked) }));
-      emit('appearance', { equipped: slot.equipped, charDisplay: slot.charDisplay });
+      changeOutfit({
+        ...slot.outfit,
+        [character]: applyLegacyPart(slot.outfit[character], part, on === true),
+      });
       return true;
     },
     setCharDisplay(charDisplay) {
       if (!CHAR_DISPLAYS.includes(charDisplay)) return false;
       commit(Object.freeze({ ...slot, charDisplay }));
-      emit('appearance', { equipped: slot.equipped, charDisplay });
+      emitAppearance();
       return true;
     },
   };

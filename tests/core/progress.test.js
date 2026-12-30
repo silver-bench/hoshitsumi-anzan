@@ -68,7 +68,8 @@ test('正解で1ブロック・高度・コンボが増え、100m突破と解放
   let expectedAltitude = 0;
   for (let i = 1; i <= 30; i++) {
     assert.equal(answer(game), true);
-    expectedAltitude += altitudeGain(PRESETS.hajimete, i);
+    // 200m で自動装備される「ほしの小石」(+3m) は、その次の正解から効く
+    expectedAltitude += altitudeGain(PRESETS.hajimete, i) + (expectedAltitude >= 200 ? 3 : 0);
     assert.equal(game.slot.tower.length, i);
     assert.equal(game.slot.combo, i);
     assert.equal(game.slot.altitude, expectedAltitude);
