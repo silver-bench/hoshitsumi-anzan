@@ -84,6 +84,8 @@ export const SPEED_LEVELS = Object.freeze({
 
 /** 秒数はスピード計算の60秒タイマーと、花咲バーストの持続時間 */
 export const SPEED_TIME = 60;
+/** 不正解のとき、正解を見せて入力を止める秒数。次の問題の「はやさ」には数えない */
+export const SPEED_MISS_PAUSE = 0.6;
 export const BURST = Object.freeze({
   gauge: 5,
   duration: 10,

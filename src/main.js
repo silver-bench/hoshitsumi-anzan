@@ -52,7 +52,36 @@ async function boot() {
   game.on('answer:incorrect', () => render.incorrect());
   game.on('slot', () => render.showSlot(game.slot));
   game.on('appearance', (e) => render.setAppearance(e));
+  // スピード計算: 演出を待たずに次の問題へ進む
+  game.on('speed:correct', ({ combo, breakdown }) => {
+    const burst = breakdown.burst > 1;
+    render.correctRapid({ tower: game.slot.tower, burst });
+    sound.speedCorrect(combo, burst);
+  });
+  game.on('speed:incorrect', () => {
+    render.incorrect(0.9);
+    sound.wrong();
+  });
+  game.on('speed:burst:start', () => {
+    render.setBurst(true);
+    sound.burstStart();
+  });
+  game.on('speed:burst:end', () => {
+    render.setBurst(false);
+    sound.burstEnd();
+  });
+  game.on('speed:end', ({ completed, correct }) => {
+    if (!completed) return;
+    if (correct > 0) render.finale(game.pickAction());
+    sound.fanfare();
+  });
+  // タブを離れている間は残り時間を止める
+  document.addEventListener('visibilitychange', () => game.setSpeedPaused(document.hidden || ui.paused));
   game.on('phase', ({ phase }) => {
+    if (phase === 'speed') render.setRapid(true);
+    else render.setBurst(false);
+    if (phase === 'ready') render.setRapid(false);
+    if (phase === 'speed') render.setMood('watch');
     if (phase === 'ready') timer = READY_TIME;
     if (phase === 'ready' || phase === 'flashing') render.setMood('watch');
     else if (phase === 'answering') render.setMood('think');
@@ -69,7 +98,9 @@ async function boot() {
     const raw = Math.max(0, (now - last) / 1000);
     last = now;
     const dt = Math.min(raw, MAX_DELTA);
+    game.setSpeedPaused(ui.paused);
     if (!ui.paused) {
+      ui.update(dt);
       if (game.phase === 'ready' || game.phase === 'correct') {
         timer -= dt;
         if (timer <= 0) {

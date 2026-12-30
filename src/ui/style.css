@@ -103,6 +103,9 @@ button:disabled { cursor: default; }
 .toast span { background: #fff3cf; border-radius: 99px; padding: 2px 10px; font-size: 13px; }
 .toast small { font-size: 10px; margin: 0 .5em 0 0; color: #7a4b00; }
 .toast small:not(:first-child) { margin: 0 0 0 .6em; }
+/* スピード計算中は3体を隠さないよう薄くする */
+#app[data-phase="speed"] .toast { padding: 4px 10px; bottom: 6px; border-width: 2px; }
+#app[data-phase="speed"] .toast strong { display: none; }
 .score { font-size: 22px; }
 .score b { font: 800 clamp(40px, 13cqmin, 84px)/1 var(--digits); }
 
@@ -113,13 +116,14 @@ button:disabled { cursor: default; }
 .danger { min-height: 44px; padding: 0 14px; border-radius: 14px; background: #c9284f; color: #fff; }
 .warn { color: #a82846; font-size: 13px; }
 
+.keypad, .keypad button { touch-action: none; } /* 2本指の連打がピンチズームにならないようにする */
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(4, 1fr); gap: 8px; width: 100%; height: 100%; max-width: 640px; margin: auto; }
 .keypad button { border-radius: 18px; background: #fff; border: 2px solid #dcd6f6; font: 800 clamp(24px, 4.2vh, 42px)/1 var(--digits); min-height: 0; }
 .keypad button:active { background: var(--lav); transform: scale(.97); }
 .keypad .del { background: #ffe1dc; border-color: #ffc6be; font: 700 20px/1 var(--round); }
 .keypad .ok { background: #5b4bd6; border-color: #5b4bd6; color: #fff; }
 .keypad .ok:active { background: #4436b4; }
-#app[data-phase="ready"] .keypad, #app[data-phase="flashing"] .keypad, #app[data-phase="correct"] .keypad { opacity: .5; }
+#app[data-phase="ready"] .keypad, #app[data-phase="flashing"] .keypad, #app:is([data-phase="correct"], [data-phase="countdown"]) .keypad { opacity: .5; }
 
 .home { display: flex; flex-direction: column; justify-content: center; gap: 9px; width: 100%; max-width: 520px; margin: auto; }
 #app:is([data-phase="idle"], [data-phase="complete"]) .keypad { display: none; }
@@ -133,6 +137,83 @@ button:disabled { cursor: default; }
 .start { min-height: 62px; font-size: 24px; border-radius: 22px; }
 .links { display: flex; gap: 6px; }
 .links button { flex: 1; font-size: 13px; padding: 0 4px; }
+
+/* --- あそびかた2択とスピード計算の設定 --- */
+.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.kinds button { min-height: 60px; padding: 4px 2px; border-radius: 18px; background: #fff; border: 3px solid #dcd6f6; line-height: 1.25; }
+.kinds strong { display: block; font-size: 15px; }
+.kinds strong span { margin-right: .2em; }
+.kinds small { font-size: 10.5px; }
+.kinds .flash[aria-pressed="true"] { background: var(--navy); border-color: var(--gold); color: #fff; }
+.kinds .speed[aria-pressed="true"] { background: #b52f69; border-color: #ffb9d6; color: #fff; }
+.shared { text-align: center; font-size: 11.5px; line-height: 1.3; }
+.home.speed .start, .home.after .start { background: #b52f69; }
+.ops button { flex-basis: 0; padding: 0 2px; font-size: 15px; }
+.speed-levels { flex-wrap: nowrap; }
+.speed-levels button { flex: 1 1 0; min-width: 0; padding: 0; line-height: 1.1; }
+.speed-levels b { display: block; font: 800 16px/1 var(--digits); }
+.speed-levels small { font-size: 10px; }
+.go { display: flex; gap: 8px; }
+.go .start { flex: 1; padding: 0 6px; }
+.auto { min-height: 44px; padding: 4px 12px; border-radius: 18px; background: #fff; border: 2px solid #dcd6f6; line-height: 1.25; }
+.auto span { display: block; font-size: 11.5px; }
+.auto b { font-size: 16px; color: #65658a; }
+.auto[aria-checked="true"] { border-color: #b52f69; }
+.auto[aria-checked="true"] b { color: #b52f69; }
+.change { min-height: 54px; font-size: 18px; }
+
+/* --- スピード計算のプレイ画面 --- */
+.speed-hud { display: none; position: absolute; left: 50%; top: calc(var(--top) + 78px); transform: translateX(-50%); width: min(calc(100% - 20px), 560px); padding: 5px 12px; border-radius: 16px; background: rgb(255 255 255 / .9); pointer-events: none; }
+#app[data-phase="speed"] .speed-hud { display: block; }
+.speed-hud > div { display: flex; align-items: center; gap: 8px; height: 20px; font-size: 12.5px; white-space: nowrap; }
+.bar { flex: 1; height: 11px; border-radius: 6px; background: #d9d4f4; overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 6px; background: #5b4bd6; transform-origin: left; }
+.speed-hud .time > b { min-width: 1.5em; text-align: right; font: 800 19px/1 var(--digits); font-variant-numeric: tabular-nums; }
+.speed-hud.hurry .bar i { background: #e0344f; }
+.speed-hud.hurry .time > b { color: #d11f3e; font-size: 23px; animation: beat 1s infinite; }
+.petals div { display: flex; gap: 3px; }
+.petals i { font-style: normal; font-size: 15px; line-height: 1; filter: grayscale(1); opacity: .32; transition: transform .2s cubic-bezier(.2, 2, .5, 1); }
+.petals i.on { filter: none; opacity: 1; transform: scale(1.12); }
+.speed-hud:not(.burst) .blooming, .speed-hud.burst .petals { display: none; }
+.speed-hud.burst { background: #fff0f7; box-shadow: 0 0 0 3px #ff8fc0; }
+.blooming strong { color: #b0245f; }
+.blooming .bar i { background: linear-gradient(90deg, #ff8fc0, #ffc93f); }
+.blooming > b { min-width: 1.5em; text-align: right; }
+
+.card.speed { width: min(calc(100% - 20px), 560px); min-height: 0; padding: 4px 16px; gap: 0; background: rgb(30 30 82 / .84); color: #fff; }
+.card.speed.burst { box-shadow: 0 0 0 4px #ff9ccb, 0 0 26px rgb(255 120 180 / .7); }
+.sum { display: flex; align-items: baseline; justify-content: center; gap: .22em; white-space: nowrap; font-family: var(--digits); font-weight: 800; line-height: 1.12; font-variant-numeric: tabular-nums; font-size: min(18cqh, calc((min(100cqw - 20px, 560px) - 32px) / var(--em))); }
+.sum output { text-align: center; color: var(--gold); border-bottom: .06em solid rgb(255 255 255 / .55); }
+.sum output.empty { color: #ffe9ad; }
+.feed { height: 1.35em; font-size: clamp(14px, 4cqmin, 20px); line-height: 1.35; color: #ffe08a; white-space: pre; }
+.feed b { color: #fff; font: 800 1.2em/1 var(--digits); }
+.card.speed.miss { background: rgb(150 24 58 / .93); animation: shake .32s linear; }
+.miss .sum output { color: #ffd4dc; text-decoration: line-through; text-decoration-thickness: .07em; }
+.miss .feed { color: #fff; }
+@keyframes shake { 0%, 100% { margin-left: 0; } 15%, 55% { margin-left: -9px; } 35%, 75% { margin-left: 9px; } }
+@keyframes beat { 0% { transform: scale(1.25); } 40%, 100% { transform: none; } }
+.card.count { gap: 0; }
+.card.count p { font-size: clamp(16px, 4.4cqmin, 24px); padding: 4px 18px; }
+.card.count b { font: 800 min(24cqh, 130px)/1.05 var(--digits); color: #b52f69; -webkit-text-stroke: 10px #fff; paint-order: stroke fill; }
+
+.burst-banner { position: absolute; z-index: 2; left: 50%; top: calc(47cqh + 20px); transform: translate(-50%, 0) scale(.4); opacity: 0; visibility: hidden; pointer-events: none; display: flex; align-items: baseline; gap: .3em; padding: 6px 20px; border-radius: 99px; white-space: nowrap; background: #c2347a; color: #fff; border: 4px solid #ffd3e6; font-size: clamp(20px, 6cqmin, 38px); line-height: 1.3; }
+.burst-banner b { font: 800 1.35em/1 var(--digits); color: #ffe27a; }
+#app[data-phase="speed"] .burst-banner.show { animation: bloom 1.5s ease-out; }
+@keyframes bloom {
+  0% { visibility: visible; opacity: 0; transform: translate(-50%, 0) scale(.4) rotate(-4deg); }
+  14% { opacity: 1; transform: translate(-50%, 0) scale(1.1) rotate(1deg); }
+  24%, 78% { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  100% { visibility: visible; opacity: 0; transform: translate(-50%, -24px) scale(1); }
+}
+
+.card.speed-result { height: auto; width: min(calc(100% - 20px), 520px); padding: 8px 12px; gap: 6px; background: rgb(255 255 255 / .94); }
+.stats { display: grid; grid-template-columns: 1fr 1.15fr 1.15fr; gap: 6px; width: 100%; }
+.stats > div { padding: 5px 2px; border-radius: 14px; background: var(--lav); white-space: nowrap; }
+.stats .best { background: #ffe9a6; }
+.stats span { display: block; font-size: 11.5px; }
+.stats b { font: 800 clamp(24px, 7.4cqmin, 40px)/1.1 var(--digits); font-variant-numeric: tabular-nums; }
+.stats small { font: 700 11px/1 var(--round); margin-left: 2px; }
+.best-note { font-size: 13px; }
 
 /* --- メニュー --- */
 .drawer { z-index: 5; background: var(--cream); display: flex; flex-direction: column; transform: translateY(102%); visibility: hidden; transition: transform .28s ease-out, visibility 0s .28s; padding: 0 var(--right) 0 var(--left); }
@@ -224,6 +305,14 @@ button:disabled { cursor: default; }
   .tools button { min-width: 74px; font-size: 14px; }
   .card { top: calc(var(--top) + 68px); height: calc(46cqh - 68px - var(--top)); }
   .hud { bottom: 8px; }
+  /* 上のボタンの左側に置く */
+  .speed-hud { left: 12px; top: calc(12px + var(--top)); transform: none; width: min(calc(100% - 276px), 560px); }
+  .card.speed { height: calc(29cqh - 40px); min-height: 104px; }
+  .burst-banner { top: calc(29cqh + 40px); }
+  .kinds strong { font-size: 16px; }
+}
+@media (orientation: portrait) {
+  .card.speed { top: calc(var(--top) + 134px); height: calc(42cqh - 100px - var(--top)); min-height: 84px; }
 }
 /* 横向きのスマホ */
 @media (orientation: landscape) and (max-height: 500px) {
@@ -236,7 +325,15 @@ button:disabled { cursor: default; }
   .keypad { gap: 6px; }
   .keypad button { font-size: 22px; border-radius: 13px; }
   .home { gap: 5px; }
-  .home .detail { display: none; }
+  .home .detail, .home .shared, .kinds small { display: none; }
+  .kinds button { min-height: 42px; border-radius: 14px; }
+  .kinds strong { font-size: 13px; }
+  .speed-levels { gap: 4px; }
+  .speed-levels small { font-size: 8.5px; letter-spacing: -.04em; }
+  .choices.speed-levels button { padding: 0; }
+  .auto { padding: 0 8px; }
+  .speed-hud { left: calc(8px + var(--left)); top: calc(8px + var(--top)); width: calc(100% - 222px - var(--left)); padding: 1px 10px; }
+  .speed-hud .petals span { display: none; }
   .start { min-height: 46px; font-size: 19px; }
   .choices button { min-height: 40px; font-size: 12px; padding: 0 5px; }
   .drawer-tabs button { min-height: 34px; font-size: 11.5px; }
@@ -253,7 +350,24 @@ button:disabled { cursor: default; }
   .home .detail { display: none; }
   .start { min-height: 50px; font-size: 20px; }
   .keypad { gap: 6px; }
+  .kinds button { min-height: 54px; }
+}
+/* 幅の狭い iPhone（SE・mini など）で、高度と上のボタンを重ねない */
+@media (orientation: portrait) and (max-width: 385px) {
+  .info { width: calc(100% - 190px); left: 6px; padding: 6px 8px; }
+  .altitude { font-size: 19px; }
+  .info-sub { font-size: 10px; }
+  .layer { font-size: 9.5px; }
+  .tools { right: 6px; gap: 4px; }
+  .tools button { min-width: 54px; padding: 0 4px; font-size: 11.5px; }
+}
+/* Safari のツールバーが出た小さい iPhone */
+@media (orientation: portrait) and (max-height: 610px) {
+  .home .shared, .home .kinds small { display: none; }
+  .kinds button, .choices button, .modes button, .links button, .auto { min-height: 40px; }
+  .start { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .drawer, .gauge i, .loading, .toast { transition: none; }
+  .card.speed.miss, .speed-hud.hurry .time > b { animation: none; }
 }

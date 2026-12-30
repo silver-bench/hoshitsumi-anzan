@@ -97,6 +97,28 @@ export function createSound() {
       ['C5', 'E5', 'G5', 'C6', 'E6'].forEach((n, i) => k.bell.triggerAttackRelease(n, 0.4, t + 0.3 + i * 0.1, 0.75));
       k.bell.triggerAttackRelease(['C5', 'G5', 'C6'], 0.8, t + 0.9, 0.6);
     }),
+    /** スピード計算の正解。短く、バースト中は和音のベル */
+    speedCorrect: (combo, burst) => play((k, t) => {
+      const base = (combo - 1) % 5;
+      if (burst) {
+        k.bell.triggerAttackRelease([note(base, 5), note(base + 2, 5), note(base + 4, 5)], 0.35, t, 0.62);
+        k.bell.triggerAttackRelease(note(base + 7, 5), 0.3, t + 0.07, 0.5);
+        k.bell.triggerAttackRelease(note(base + 9, 5), 0.3, t + 0.13, 0.42);
+      } else {
+        k.bell.triggerAttackRelease(note(base, 5), 0.2, t, 0.7);
+        k.bell.triggerAttackRelease(note(base + 2, 5), 0.25, t + 0.06, 0.7);
+      }
+    }),
+    burstStart: () => play((k, t) => {
+      for (let i = 0; i < 8; i++) k.bell.triggerAttackRelease(note(i, 5), 0.25, t + 0.12 + i * 0.045, 0.5);
+      k.bell.triggerAttackRelease(['C5', 'E5', 'G5', 'C6'], 0.8, t + 0.52, 0.6);
+    }),
+    burstEnd: () => play((k, t) => ['G5', 'E5', 'C5'].forEach((n, i) => k.soft.triggerAttackRelease(n, 0.12, t + i * 0.08, 0.6))),
+    /** 残り10秒からの秒読み。最後の3秒は高く */
+    tick: (second) => play((k, t) => {
+      k.wood.triggerAttackRelease(second <= 3 ? 'C6' : 'G5', 0.08, t, 0.75);
+      if (second <= 3) k.wood.triggerAttackRelease('C6', 0.08, t + 0.12, 0.5);
+    }),
     wrong: () => play((k, t) => {
       k.wood.triggerAttackRelease('E3', 0.2, t, 0.8);
       k.wood.triggerAttackRelease('C3', 0.3, t + 0.2, 0.8);

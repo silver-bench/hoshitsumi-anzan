@@ -1,5 +1,5 @@
 // スピード計算「花咲バースト」。60秒の進行だけを持ち、タワーやセーブには触れない（つなぐのは game.js）。
-import { BURST, MAX_DELTA, SPEED_LEVELS, SPEED_OPS, SPEED_TIME } from './config.js';
+import { BURST, MAX_DELTA, SPEED_LEVELS, SPEED_MISS_PAUSE, SPEED_OPS, SPEED_TIME } from './config.js';
 import { generateSpeedQuestion } from './speedQuestions.js';
 
 const EPSILON = 1e-9; // 秒。delta の加算誤差で終了が1フレーム遅れるのを防ぐ
@@ -173,7 +173,7 @@ export function createSpeedSession(input, rng = Math.random) {
         gauge = 0;
       }
       question = generateSpeedQuestion(settings, rng, done);
-      thinking = 0;
+      thinking = isCorrect ? 0 : -SPEED_MISS_PAUSE; // 正解を見せている間は次の問題が見えない
       return { isCorrect, given, question: done, seconds, combo, lostCombo, inBurst, burstStarted, extended };
     },
   };

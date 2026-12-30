@@ -10,6 +10,9 @@ const WINDOW = 36; // 通常時に描く、現在位置の前後の段数
 const CAPACITY = 176; // 展望時も含めた描画上限（超える分は数段を1個にまとめる）
 const RARITY_CODE = { glass: 0, crystal: 1, aurora: 2, galaxy: 3 };
 const UP = new Vector3(0, 1, 0);
+const POP_TIME = 0.15; // スピード計算で、その場にふくらんで積まれる秒数
+/** 0→1。少し行き過ぎて戻る */
+const popOut = (t) => 1 + 2.4 * (t - 1) ** 3 + 1.4 * (t - 1) ** 2;
 
 /** 角を落とした星形のガラスブロック */
 function starGeometry() {
@@ -136,6 +139,7 @@ export function createTower(look) {
   let dirty = true;
   let last = { focus: NaN, span: 0, widen: 1 };
   let flight = null; // 運搬中の最後の1個 { t, from }
+  let pop = 1; // 即着地の進み。1 = 完了
   const bounce = createSpring(210, 9);
 
   const m = new Matrix4();
@@ -170,8 +174,9 @@ export function createTower(look) {
       const squash = group === 1 && depth < 3 ? bounce.value * [1, 0.45, 0.18][depth] : 0;
       const below = group === 1 && depth < 2 ? bounce.value * (depth === 0 ? 0.63 : 0.18) : 0;
       pos.set(0, i + below, 0);
-      const wide = widen * (1 - squash * 0.55);
-      scl.set(wide, size * (1 + squash), wide);
+      const grow = pop < 1 && depth === 0 && group === 1 ? popOut(pop) : 1;
+      const wide = widen * (1 - squash * 0.55) * lerp(0.6, 1, grow);
+      scl.set(wide, Math.max(0.001, size * (1 + squash) * grow), wide);
       m.compose(pos, q.setFromAxisAngle(UP, (i / group) * 0.21), scl);
       tint.copy(BLOCK_TINTS[(i / group) % BLOCK_TINTS.length]).lerp(white, 0.06);
       const fade = overview ? 1 : 1 - ramp(Math.abs(i - focus), WINDOW * 0.55, WINDOW - 1);
@@ -202,7 +207,7 @@ export function createTower(look) {
     },
     /** 積み上がった面の高さ（バネの沈み込み込み） */
     get top() {
-      return landed() + bounce.value * 1.63;
+      return landed() + bounce.value * 1.63 - (pop < 1 ? 1 - popOut(pop) : 0);
     },
     get flying() {
       return flight !== null;
@@ -211,13 +216,23 @@ export function createTower(look) {
     set(tower) {
       blocks = tower;
       flight = null;
+      pop = 1;
       bounce.value = bounce.velocity = 0;
+      dirty = true;
+    },
+    /** 運ばずに、その場ですぐ積む。前の1個の途中でも続けて呼べる */
+    pop(tower) {
+      blocks = tower;
+      flight = null;
+      pop = 0;
+      bounce.velocity = -2;
       dirty = true;
     },
     /** 最後の1個を from から運んで積む */
     deliver(tower, from) {
       blocks = tower;
       flight = { t: 0, from };
+      pop = 1;
       dirty = true;
     },
     /** 着地の衝撃だけを与える */
@@ -228,6 +243,10 @@ export function createTower(look) {
     update(dt, time, view) {
       uniforms.uTime.value = time;
       let done = false;
+      if (pop < 1) {
+        pop = Math.min(1, pop + dt / POP_TIME);
+        dirty = true;
+      }
       if (flight) {
         flight.t += dt;
         dirty = true;

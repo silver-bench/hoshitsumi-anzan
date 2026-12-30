@@ -4,6 +4,7 @@ import {
   PARTS, PRESETS, ROADMAP, roadmapProgress, SET_SIZES, STAGES, TROPHIES,
 } from '../core/index.js';
 import { choices, h } from './dom.js';
+import { autoSwitch, kindSwitch, levelChoices, opChoices } from './setup.js';
 
 export const CHAR_NAMES = { all: '3体みんな', hoshinoko: 'ホシノコ', tsumirobo: 'ツミロボ', tobodori: 'トボドリ' };
 export const stageName = (index) => STAGES[index].label;
@@ -62,30 +63,57 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle, onPreview 
     (on || !ready) && h('span', { class: 'state' }, ready ? state : `${meters(altitude)}mで解放`));
   }
 
+  function flashSettings() {
+    const s = draft.value;
+    const update = (changes) => {
+      draft.change(changes);
+      render();
+    };
+    return [
+      h('h3', {}, 'モード'),
+      choices('モード', MODES.map((m) => [m, MODE_LABELS[m]]), s.mode, (mode) => update({ mode })),
+      h('h3', {}, 'むずかしさ'),
+      choices('むずかしさ', [...Object.entries(PRESETS).map(([id, p]) => [id, p.label]), ['custom', 'カスタム']], s.preset, (preset) => update({ preset }), 'presets'),
+      slider('けた数', 'digits', 1, (v) => `${v}桁`),
+      slider('口数', 'terms', 1, (v) => `${v}口`),
+      slider('はやさ', 'seconds', 0.05, (v) => `1口 ${v.toFixed(2)}秒`),
+      h('h3', {}, '1セット'),
+      choices('1セット', SET_SIZES.map((n) => [n, setSizeLabel(n)]), s.setSize, (setSize) => update({ setSize })),
+      s.mode === 'mix' && h('label', { class: 'check' },
+        h('input', { type: 'checkbox', ...(s.allowNegative ? { checked: true } : {}), onchange: (e) => draft.change({ allowNegative: e.target.checked }) }),
+        'とちゅうでマイナスになってもよい'),
+    ];
+  }
+
+  function speedSettings() {
+    const update = (changes) => {
+      draft.changeSpeed(changes);
+      render();
+    };
+    return [
+      h('h3', {}, 'けいさん'),
+      opChoices(draft.speed, update),
+      h('h3', {}, 'むずかしさ'),
+      levelChoices(draft.speed, update),
+      h('h3', {}, 'こたえあわせ'),
+      autoSwitch(draft.speed, update),
+      h('p', { class: 'note' }, draft.speed.autoSubmit ? 'こたえと おなじ けた数を いれたら、すぐ こたえあわせ します。' : 'OK を おしたら こたえあわせ します。'),
+    ];
+  }
+
   const views = {
     settings() {
-      const s = draft.value;
-      const update = (changes) => {
-        draft.change(changes);
-        render();
-      };
       const playing = game.phase !== 'idle' && game.phase !== 'complete';
       return [
-        h('h3', {}, 'モード'),
-        choices('モード', MODES.map((m) => [m, MODE_LABELS[m]]), s.mode, (mode) => update({ mode })),
-        h('h3', {}, 'むずかしさ'),
-        choices('むずかしさ', [...Object.entries(PRESETS).map(([id, p]) => [id, p.label]), ['custom', 'カスタム']], s.preset, (preset) => update({ preset }), 'presets'),
-        slider('けた数', 'digits', 1, (v) => `${v}桁`),
-        slider('口数', 'terms', 1, (v) => `${v}口`),
-        slider('はやさ', 'seconds', 0.05, (v) => `1口 ${v.toFixed(2)}秒`),
-        h('h3', {}, '1セット'),
-        choices('1セット', SET_SIZES.map((n) => [n, setSizeLabel(n)]), s.setSize, (setSize) => update({ setSize })),
-        s.mode === 'mix' && h('label', { class: 'check' },
-          h('input', { type: 'checkbox', ...(s.allowNegative ? { checked: true } : {}), onchange: (e) => draft.change({ allowNegative: e.target.checked }) }),
-          'とちゅうでマイナスになってもよい'),
+        h('h3', {}, 'あそびかた'),
+        kindSwitch(draft.kind, (kind) => {
+          draft.setKind(kind);
+          render();
+        }),
+        ...(draft.kind === 'speed' ? speedSettings() : flashSettings()),
         h('div', { class: 'drawer-actions' },
           h('button', { type: 'button', class: 'primary', onclick: () => { set(false); onStart(); } }, playing ? 'このせっていで はじめから' : 'このせっていで スタート'),
-          playing && h('button', { type: 'button', class: 'plain', onclick: () => { set(false); onEnd(); } }, 'セットをやめる')),
+          playing && h('button', { type: 'button', class: 'plain', onclick: () => { set(false); onEnd(); } }, game.phase === 'speed' ? 'とちゅうで やめる' : 'セットをやめる')),
       ];
     },
 

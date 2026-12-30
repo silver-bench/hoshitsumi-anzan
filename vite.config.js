@@ -15,5 +15,5 @@ export default defineConfig({
   base: './',
   publicDir: 'assets_web',
   plugins: [dropBundledDraco()],
-  build: { chunkSizeWarningLimit: 800 },
+  build: { chunkSizeWarningLimit: 850 },
 });

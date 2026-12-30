@@ -1,11 +1,16 @@
 // 画面と入力。ゲームは公開APIとイベントだけを使い、描画の内部には触れない。
-import { isEndless, MODE_LABELS, MODES, normalizeSettings, PRESETS, roadmapProgress } from '../core/index.js';
+import {
+  isEndless, MODE_LABELS, MODES, normalizeSettings, normalizeSpeedSettings, PRESETS, roadmapProgress, speedRecord,
+} from '../core/index.js';
 import { choices, h } from './dom.js';
 import { createDrawer, meters, setSizeLabel, stageName } from './drawer.js';
+import { autoSwitch, kindSwitch, levelChoices, opChoices, readKind, saveKind, speedTitle } from './setup.js';
+import { createSpeedPlay } from './speed.js';
 import './style.css';
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'del', '0', 'ok'];
 const MAX_INPUT = 6;
+const END_GUARD = 900; // ミリ秒。時間切れの瞬間の連打で「もういちど」を押さないようにする
 
 /**
  * actions: { start(settings), submit(text), next(), end(), overview(on), preview(action) }
@@ -13,13 +18,30 @@ const MAX_INPUT = 6;
 export function createUI({ root, game, sound, actions }) {
   // 次のセットに使う設定。開始するまで保存されない
   const draft = {
+    kind: readKind(), // 'flash' | 'speed'
     value: game.slot.settings,
+    speed: game.slot.speed.settings,
+    setKind(kind) {
+      draft.kind = kind;
+      saveKind(kind);
+      speedResult = false;
+      if (isHome()) {
+        renderHome();
+        renderInfo();
+      }
+    },
     change(changes) {
       draft.value = normalizeSettings({ ...draft.value, ...changes });
       if (isHome()) renderHome();
     },
+    changeSpeed(changes) {
+      draft.speed = normalizeSpeedSettings({ ...draft.speed, ...changes });
+      if (isHome()) renderHome();
+    },
   };
-  const isHome = () => game.phase === 'idle' || game.phase === 'complete';
+  const isHome = () => (game.phase === 'idle' || game.phase === 'complete') && !speedPlay.counting;
+  let speedResult = false; // スピード計算の結果を出している間、操作パネルは「もういちど / モードをかえる」
+  let guardUntil = 0;
   let input = '';
   let overview = false;
   let confirmAt = 0; // 不正解画面を出した時刻。直後の連打で閉じないようにする
@@ -42,7 +64,20 @@ export function createUI({ root, game, sound, actions }) {
 
   const card = h('div', { class: 'card', 'aria-live': 'off' });
   const toast = h('div', { class: 'toast', role: 'status' });
-  const stage = h('section', { class: 'stage', 'aria-label': 'ゲーム画面' }, card, toast, tools);
+  const setCard = (kind, ...children) => {
+    card.className = `card ${kind}`;
+    card.replaceChildren(...children.filter(Boolean));
+  };
+  const speedPlay = createSpeedPlay({
+    game, sound, setCard,
+    onCount: () => {
+      root.dataset.phase = 'countdown';
+      hideToast();
+      setOverview(false);
+      renderTools();
+    },
+  });
+  const stage = h('section', { class: 'stage', 'aria-label': 'ゲーム画面' }, speedPlay.hud, speedPlay.banner, card, toast, tools);
 
   const keypad = h('div', { class: 'keypad' }, KEYS.map((k) => {
     const label = k === 'del' ? 'けす' : k === 'ok' ? 'OK' : k;
@@ -53,6 +88,8 @@ export function createUI({ root, game, sound, actions }) {
       onclick: (e) => { if (e.detail === 0) press(k); },
     }, label);
   }));
+  // 連打によるダブルタップズームと、遅れて届く click を止める（音の解除は window 側で先に済む）
+  keypad.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   const home = h('div', { class: 'home' });
   const panel = h('section', { class: 'panel', 'aria-label': '操作パネル' }, keypad, home);
 
@@ -63,7 +100,10 @@ export function createUI({ root, game, sound, actions }) {
     onPreview: (action) => actions.preview(action),
     onToggle: (open) => {
       root.classList.toggle('drawer-open', open);
-      if (open) setOverview(false);
+      if (open) {
+        setOverview(false);
+        if (speedPlay.cancel()) showTitle();
+      }
       menuButton.setAttribute('aria-expanded', String(open));
     },
   });
@@ -75,7 +115,7 @@ export function createUI({ root, game, sound, actions }) {
     soundButton.setAttribute('aria-pressed', String(sound.on));
     overviewButton.setAttribute('aria-pressed', String(overview));
     overviewButton.textContent = overview ? 'もどる' : 'てんぼう';
-    overviewButton.disabled = game.phase === 'flashing' || game.phase === 'ready' || game.phase === 'correct';
+    overviewButton.disabled = game.phase === 'flashing' || game.phase === 'ready' || game.phase === 'correct' || game.phase === 'speed' || speedPlay.counting;
   }
 
   function renderInfo() {
@@ -83,31 +123,78 @@ export function createUI({ root, game, sound, actions }) {
     altitude.replaceChildren(meters(slot.altitude), h('small', {}, 'm'));
     layerText.textContent = stageName(slot.stage);
     gauge.style.width = `${roadmapProgress(slot.altitude).ratio * 100}%`; // 次の節目までの進み
-    comboText.textContent = slot.combo >= 2 ? `${slot.combo}れんぞく` : '';
+    if (game.speed) {
+      const { correct, combo } = game.speed;
+      progress.textContent = `せいかい ${correct}もん`;
+      comboText.textContent = combo >= 2 ? `${combo}れんぞく` : '';
+      return;
+    }
+    // 保存されるコンボはフラッシュ暗算だけのもの
+    comboText.textContent = slot.combo >= 2 && !(isHome() && draft.kind === 'speed') ? `${slot.combo}れんぞく` : '';
     const n = result.answered + (game.phase === 'correct' || game.phase === 'confirm' ? 0 : 1);
     progress.textContent = isHome() ? `ブロック ${slot.tower.length}こ` : isEndless(settings) ? `${n}問め` : `${n} / ${settings.setSize}問`;
   }
 
-  function renderHome() {
+  const links = () => h('div', { class: 'links' },
+    [['settings', 'せってい'], ['dress', 'きせかえ'], ['items', 'アイテム'], ['actions', 'アクション']].map(([id, label]) =>
+      h('button', { type: 'button', class: 'plain', onclick: () => drawer.set(true, id) }, label)));
+
+  function speedForm() {
+    const s = draft.speed;
+    const best = speedRecord(game.slot.speed, s);
+    return [
+      opChoices(s, draft.changeSpeed),
+      levelChoices(s, draft.changeSpeed),
+      h('p', { class: 'detail' }, best.correct ? `じこベスト ${best.correct}もん ・ ${best.combo}れんぞく` : 'じこベスト まだ なし'),
+      h('div', { class: 'go' },
+        h('button', { type: 'button', class: 'primary start', onclick: () => start() }, '60びょう スタート'),
+        autoSwitch(s, draft.changeSpeed)),
+    ];
+  }
+
+  function flashForm() {
     const s = draft.value;
     const detail = `${s.digits}桁 ・ ${s.terms}口 ・ 1口 ${s.seconds}秒 ・ ${setSizeLabel(s.setSize)}`;
     const levels = [...Object.entries(PRESETS).map(([id, p]) => [id, p.label]), ...(s.preset === 'custom' ? [['custom', 'カスタム']] : [])];
-    home.replaceChildren(
+    return [
       choices('モード', MODES.map((m) => [m, m === 'mix' ? 'ミックス' : MODE_LABELS[m]]), s.mode, (mode) => draft.change({ mode }), 'modes'),
       choices('むずかしさ', levels, s.preset, (preset) => draft.change({ preset }), 'levels'),
       h('p', { class: 'detail' }, detail),
       h('button', { type: 'button', class: 'primary start', onclick: () => start() }, game.phase === 'complete' ? 'もういちど' : 'スタート'),
-      h('div', { class: 'links' },
-        [['settings', 'せってい'], ['dress', 'きせかえ'], ['items', 'アイテム'], ['actions', 'アクション']].map(([id, label]) =>
-          h('button', { type: 'button', class: 'plain', onclick: () => drawer.set(true, id) }, label))),
-      !game.persistent && h('p', { class: 'warn' }, 'このブラウザでは記録を保存できません'));
-    for (const c of [...home.childNodes]) if (c.nodeType === 3) c.remove();
+    ];
   }
 
-  const setCard = (kind, ...children) => {
-    card.className = `card ${kind}`;
-    card.replaceChildren(...children.filter(Boolean));
-  };
+  function renderHome() {
+    const at = [...home.querySelectorAll('button')].indexOf(document.activeElement);
+    const parts = speedResult
+      ? [
+        h('p', { class: 'detail' }, speedTitle(draft.speed)),
+        h('button', { type: 'button', class: 'primary start', onclick: () => start() }, 'もういちど'),
+        h('button', { type: 'button', class: 'plain change', onclick: changeMode }, 'モードをかえる'),
+      ]
+      : [
+        kindSwitch(draft.kind, draft.setKind),
+        h('p', { class: 'shared' }, '高さ・空・キャラ・アイテムは どちらも いっしょ'),
+        ...(draft.kind === 'speed' ? speedForm() : flashForm()),
+      ];
+    home.className = `home ${speedResult ? 'after' : draft.kind}`;
+    home.replaceChildren(...parts, links(), ...(game.persistent ? [] : [h('p', { class: 'warn' }, 'このブラウザでは記録を保存できません')]));
+    if (at >= 0) home.querySelectorAll('button')[at]?.focus({ preventScroll: true }); // キーボード操作で選び直せるように
+  }
+
+  function showTitle(message = 'けいさんして、星を つもう') {
+    root.dataset.phase = game.phase;
+    setCard('title', h('h1', {}, 'ホシツミ', h('span', {}, '暗算')), h('p', {}, message));
+    renderHome();
+    renderTools();
+    renderInfo();
+  }
+
+  /** 結果から、あそびかたを選ぶ画面へ */
+  function changeMode() {
+    speedResult = false;
+    showTitle();
+  }
 
   // --- 解放のお祝い。1問で複数届いたら1枚にまとめ、数字の表示が始まる前に消す ---
   const REWARD_NAMES = { part: 'きせかえ', item: 'アイテム', action: 'アクション', trophy: 'トロフィー' };
@@ -121,7 +208,7 @@ export function createUI({ root, game, sound, actions }) {
     toast.append(h('span', {}, h('small', {}, REWARD_NAMES[type]), label, autoEquipped && h('small', {}, 'そうびしたよ')));
     toast.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, 6000);
+    toastTimer = setTimeout(hideToast, game.phase === 'speed' ? 2600 : 6000);
   }
 
   function showInput() {
@@ -138,12 +225,26 @@ export function createUI({ root, game, sound, actions }) {
 
   // --- 操作 ---
   function start() {
-    actions.start(draft.value);
+    if (performance.now() < guardUntil) return;
+    if (draft.kind === 'speed' && !isHome() && !speedPlay.counting) actions.end();
+    speedResult = false;
+    if (draft.kind === 'speed') {
+      guardUntil = 0;
+      home.inert = false;
+      speedPlay.countdown(draft.speed);
+    } else {
+      speedPlay.cancel();
+      actions.start(draft.value);
+    }
   }
 
   function press(k) {
     if (drawer.open) return;
     if (overview) setOverview(false);
+    if (game.phase === 'speed') {
+      speedPlay.press(k);
+      return;
+    }
     if (game.phase === 'confirm') {
       if (k === 'ok') next();
       return;
@@ -168,16 +269,22 @@ export function createUI({ root, game, sound, actions }) {
     if (e.key === 'Escape') {
       drawer.set(false);
       setOverview(false);
+      if (speedPlay.cancel()) showTitle();
       return;
     }
     if (drawer.open) return;
     if (/^[0-9]$/.test(e.key)) {
+      if (game.phase === 'speed' && e.repeat) return; // 押しっぱなしで次の問題を誤答しない
       press(e.key);
     } else if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
       press('del');
     } else if (e.key === 'Enter') {
       const onButton = e.target instanceof HTMLButtonElement;
+      if (speedPlay.counting) {
+        e.preventDefault();
+        return;
+      }
       if (isHome()) {
         if (onButton || e.repeat) return; // 選択中のボタンの動作を優先する
         e.preventDefault();
@@ -200,6 +307,7 @@ export function createUI({ root, game, sound, actions }) {
   };
 
   game.on('phase', ({ phase }) => {
+    speedPlay.cancel();
     root.dataset.phase = phase;
     if (phase === 'ready') {
       input = '';
@@ -209,8 +317,12 @@ export function createUI({ root, game, sound, actions }) {
       setCard('ready', h('p', {}, 'よーく みてね'));
     } else if (phase === 'answering') {
       showInput();
+    } else if (phase === 'speed') {
+      hideToast();
+      speedPlay.begin();
     } else if (phase === 'idle') {
-      setCard('title', h('h1', {}, 'ホシツミ', h('span', {}, '暗算')), h('p', {}, 'かずを たして、星を つもう'));
+      speedResult = false;
+      showTitle();
     }
     if (isHome()) renderHome();
     renderTools();
@@ -241,7 +353,11 @@ export function createUI({ root, game, sound, actions }) {
       rare && h('p', { class: 'extra' }, `${rare}ブロック ゲット`));
     renderInfo();
   });
-  game.on('milestone', ({ altitude: m }) => card.append(h('p', { class: 'extra' }, `${meters(m)}m とっぱ！`)));
+  game.on('milestone', ({ altitude: m }) => {
+    if (game.phase === 'correct') card.append(h('p', { class: 'extra' }, `${meters(m)}m とっぱ！`));
+  });
+  game.on('speed:correct', renderInfo);
+  game.on('speed:incorrect', renderInfo);
   game.on('reward', celebrate);
 
   game.on('answer:incorrect', ({ given, answer, expression }) => {
@@ -257,7 +373,7 @@ export function createUI({ root, game, sound, actions }) {
 
   game.on('set:end', ({ answered, correct, completed }) => {
     if (!completed && answered === 0) {
-      setCard('title', h('h1', {}, 'ホシツミ', h('span', {}, '暗算')), h('p', {}, 'また あそぼうね'));
+      showTitle('また あそぼうね');
       return;
     }
     setCard('result',
@@ -265,21 +381,46 @@ export function createUI({ root, game, sound, actions }) {
       h('p', { class: 'score' }, h('b', {}, String(correct)), ` / ${answered}問`));
   });
 
-  game.on('slot', () => {
-    hideToast();
-    draft.value = game.slot.settings;
+  game.on('speed:end', ({ settings, answered, correct, maxCombo, gained, best, isBestCorrect, isBestCombo, completed }) => {
+    if (!completed && answered === 0) {
+      showTitle('また あそぼうね');
+      return;
+    }
+    speedResult = true;
+    draft.speed = settings;
+    if (completed) {
+      guardUntil = performance.now() + END_GUARD;
+      home.inert = true;
+      setTimeout(() => { home.inert = false; }, END_GUARD);
+    }
+    const stat = (label, value, unit, isBest) => h('div', { class: isBest ? 'best' : '' }, h('span', {}, label), h('b', {}, value, h('small', {}, unit)));
+    setCard('result speed-result',
+      h('p', { class: 'cheer' }, completed ? '60びょう おわり！' : 'とちゅうで おしまい'),
+      h('div', { class: 'stats' },
+        stat('せいかい', String(correct), 'もん', isBestCorrect),
+        stat('さいだいコンボ', String(maxCombo), 'れんぞく', isBestCombo),
+        stat('かくとく高度', `+${meters(gained)}`, 'm')),
+      isBestCorrect || isBestCombo
+        ? h('p', { class: 'extra' }, '🎉 じこベスト こうしん！')
+        : h('p', { class: 'best-note' }, `じこベスト ${best.correct}もん ・ ${best.combo}れんぞく`));
     renderHome();
     renderInfo();
   });
 
-  root.dataset.phase = game.phase;
-  setCard('title', h('h1', {}, 'ホシツミ', h('span', {}, '暗算')), h('p', {}, 'かずを たして、星を つもう'));
-  renderHome();
-  renderTools();
-  renderInfo();
+  game.on('slot', () => {
+    hideToast();
+    draft.value = game.slot.settings;
+    draft.speed = game.slot.speed.settings;
+    renderHome();
+    renderInfo();
+  });
+
+  showTitle();
 
   return {
     stage,
+    /** 毎フレーム（メニューを開いている間は呼ばない） */
+    update: (dt) => speedPlay.update(dt),
     /** メニューを開いている間は出題を止める */
     get paused() {
       return drawer.open;

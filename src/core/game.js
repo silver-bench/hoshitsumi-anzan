@@ -29,6 +29,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
   let timeline = null;
   let result = { answered: 0, correct: 0 };
   let session = null; // スピード計算の進行中だけ
+  let speedGained = 0; // スピード計算1回で積んだ高度
   let recordBefore = null; // スピード計算を始めたときの自己ベスト
 
   const emit = (type, detail = {}) => {
@@ -83,6 +84,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
       answered,
       correct,
       maxCombo,
+      gained: speedGained,
       best,
       isBestCorrect: best.correct > recordBefore.correct,
       isBestCombo: best.combo > recordBefore.combo,
@@ -120,6 +122,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
       changes: { speed: updateSpeedRecord(slot.speed, played, state) },
     });
     commit(applied.slot);
+    speedGained += applied.block.gain;
     emit('speed:correct', {
       answer,
       expression,
@@ -295,6 +298,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
       timeline = null;
       commit(Object.freeze({ ...slot, speed: Object.freeze({ ...slot.speed, settings: next }) }));
       recordBefore = speedRecord(slot.speed, next);
+      speedGained = 0;
       session = createSpeedSession(next, rng);
       setPhase('speed');
     },

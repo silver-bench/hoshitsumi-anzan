@@ -78,6 +78,28 @@ function createEyes(body, phase) {
   };
 }
 
+/** スピード計算のとび跳ね。空中で次の正解が来ても、位置をとばさず勢いだけ足す */
+const GRAVITY = 26;
+function createHop() {
+  return {
+    y: 0,
+    v: 0,
+    land: 0,
+    kick(speed) {
+      this.v = this.y > 0.6 ? Math.max(this.v, speed * 0.45) : speed;
+    },
+    update(dt) {
+      this.land *= Math.exp(-10 * dt);
+      if (this.y === 0 && this.v === 0) return;
+      this.v -= GRAVITY * dt;
+      this.y += this.v * dt;
+      if (this.y > 0) return;
+      this.land = Math.min(1, -this.v / 7);
+      this.y = this.v = 0;
+    },
+  };
+}
+
 const bump = (t, a, b) => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI));
 
 export function createActors(roots) {
@@ -92,6 +114,12 @@ export function createActors(roots) {
   let show = 'all';
   let act = null; // { kind: 'happy' | 'sad', t, time, big, base, rise, show, cue }
   let sad = 0;
+  const hops = { star: createHop(), robo: createHop(), bird: createHop() };
+  let cheer = 0; // 腕を上げている量
+  let cheerLeft = 0;
+  let spin = 0; // ホシノコの残りの回転。1回転ずつ足す
+  let burst = false;
+  let hype = 0;
   let mood = 'idle'; // idle | watch（数字を見上げる）| think
   let ground = 0;
 
@@ -112,8 +140,21 @@ export function createActors(roots) {
       act = { kind: 'happy', t: 0, time: show?.time ?? (big ? 2.7 : 1.7), big, base: from, rise, show, cue: 0 };
       return act.time;
     },
-    sad() {
-      act = { kind: 'sad', t: 0 };
+    /** スピード計算の正解。3体が短く跳ねる（バースト中は高く、ホシノコは回る） */
+    hop() {
+      act = null;
+      cheerLeft = burst ? 0.75 : 0.42;
+      hops.star.kick(burst ? 5.4 : 3.8);
+      hops.robo.kick(burst ? 4.8 : 3);
+      hops.bird.kick(burst ? 5.1 : 3.4);
+      if (burst) spin = Math.min(spin + Math.PI * 2, Math.PI * 4);
+    },
+    setBurst(on) {
+      burst = on;
+    },
+    sad(time = Infinity) {
+      act = { kind: 'sad', t: 0, time };
+      cheerLeft = 0;
     },
     settle(top) {
       act = null;
@@ -131,7 +172,7 @@ export function createActors(roots) {
     update(dt, time, tower, perch, fx) {
       if (act) {
         act.t += dt;
-        if (act.kind === 'happy' && act.t > act.time) act = null;
+        if (act.t > act.time) act = null;
       }
       const routine = act?.show;
       while (routine && act.cue < routine.cues.length && routine.cues[act.cue][0] <= act.t) routine.cues[act.cue++][1](fx, tower, tower.top);
@@ -140,6 +181,14 @@ export function createActors(roots) {
       sad = damp(sad, act?.kind === 'sad' ? 1 : 0, 6, dt);
       const shake = act?.kind === 'sad' ? Math.sin(act.t * 7) * Math.exp(-act.t * 1.2) : 0;
       const top = tower.top;
+      for (const h of Object.values(hops)) h.update(dt);
+      cheerLeft = Math.max(0, cheerLeft - dt);
+      cheer = damp(cheer, cheerLeft > 0 ? 1 : 0, cheerLeft > 0 ? 20 : 7, dt);
+      if (cheer < 0.001) cheer = 0;
+      spin = damp(spin, 0, 6.5, dt);
+      hype = damp(hype, burst ? 1 : 0, 5, dt);
+      const groove = Math.abs(Math.sin(time * 6.2)) * 0.09 * hype * (1 - sad);
+      const flail = Math.sin(time * 21) * 0.2 * cheer;
       ground = damp(ground, top, 9, dt);
       const solo = show !== 'all';
       const breathe = Math.sin(time * 1.9);
@@ -147,9 +196,9 @@ export function createActors(roots) {
       const joy = happy >= 0 ? 1 - ramp(happy, act.time - 0.48, act.time) : 0;
       const stage = (x0) => ({ t: happy, top, solo, x0, time });
       const face = (shift) => ({
-        lid: happy >= 0 ? LID_OPEN * joy : LID_SAD * sad,
+        lid: happy >= 0 ? LID_OPEN * joy : LID_SAD * sad + LID_OPEN * Math.max(cheer, hype * 0.7) * (1 - sad),
         look: sad > 0.3 ? [0.16, shift * 0.5] : happy >= 0 ? [-0.05, 0] : look,
-        blink: happy < 0,
+        blink: happy < 0 && cheer < 0.2,
       });
 
       // --- ホシノコ: 塔のてっぺん。弾んで宙返り ---
@@ -181,6 +230,13 @@ export function createActors(roots) {
           p.Leg_L.rotation.x = air ? -0.5 * bump(u, 0, 1) : 0;
           p.Leg_R.rotation.x = air ? 0.35 * bump(u, 0, 1) : 0;
         }
+        pose.y += hops.star.y + groove;
+        pose.ry += spin;
+        pose.squash += Math.min(hops.star.y, 0.5) * 0.12 - hops.star.land * 0.13;
+        p.Arm_L.rotation.z += cheer * 2 + flail;
+        p.Arm_R.rotation.z -= cheer * 2 - flail;
+        p.Leg_L.rotation.x -= Math.min(1, hops.star.y * 2) * 0.5;
+        p.Leg_R.rotation.x += Math.min(1, hops.star.y * 2) * 0.35;
         routine?.star?.(star, stage(0));
         pose.rx += sad * 0.13;
         pose.ry += shake * 0.24;
@@ -226,6 +282,12 @@ export function createActors(roots) {
           p.Arm_L.rotation.z += carry * 1.3 + cheer * (lean ? 1.5 : 1.3);
           p.Arm_R.rotation.z -= carry * 0.5 + cheer * 1.5;
         }
+        pose.y += hops.robo.y + groove;
+        pose.rz += Math.sin(time * 9) * 0.09 * cheer;
+        pose.squash -= hops.robo.land * 0.07;
+        p.Arm_L.rotation.z += cheer * 1.4 + flail;
+        p.Arm_R.rotation.z -= cheer * 1.4 - flail;
+        glow = Math.max(glow, cheer);
         routine?.robo?.(robo, stage(x0));
         if (routine === SHOWS.magnetBeam) glow = Math.max(glow, joy);
         magnet.emissiveIntensity = glow * 1.1;
@@ -264,6 +326,12 @@ export function createActors(roots) {
           pose.rz += Math.sin(happy * 6) * 0.07 * joy;
           p.Foot_L.rotation.x = p.Foot_R.rotation.x = big ? 0.45 * flap : 0;
         }
+        pose.y += hops.bird.y + groove;
+        pose.rz += Math.sin(time * 8 + 1) * 0.08 * cheer;
+        pose.squash -= hops.bird.land * 0.1;
+        wing += cheer * (0.75 + Math.sin(time * 20) * 0.5);
+        p.Foot_L.rotation.x += Math.min(1, hops.bird.y * 2) * 0.4;
+        p.Foot_R.rotation.x += Math.min(1, hops.bird.y * 2) * 0.4;
         p.Wing_L.rotation.z = wing;
         p.Wing_R.rotation.z = -wing;
         routine?.bird?.(bird, stage(x0));

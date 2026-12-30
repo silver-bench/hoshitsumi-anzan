@@ -5,6 +5,7 @@ import {
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { createActors, SIDE_X } from './actors.js';
+import { createBloom } from './bloom.js';
 import { createEffects } from './effects.js';
 import { loadCharacters } from './loader.js';
 import { createLook } from './palette.js';
@@ -16,6 +17,7 @@ import { createWardrobe } from './wardrobe.js';
 const FOV = 30;
 const HALF_TAN = Math.tan(MathUtils.degToRad(FOV / 2));
 const MAX_RATIO = 2;
+const FOLLOW = 8; // 連続正解中のカメラの追従の強さ（臨界減衰のバネ）
 
 export async function createRender(container, characterNames) {
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -30,6 +32,7 @@ export async function createRender(container, characterNames) {
   const sky = createSky(look);
   const tower = createTower(look);
   const effects = createEffects();
+  const bloom = createBloom();
   let snapSky = true; // 読込・スロット切替の直後は、空の目印も即座に切り替える
 
   const pmrem = new PMREMGenerator(renderer);
@@ -45,7 +48,7 @@ export async function createRender(container, characterNames) {
   key.position.set(-3, 5, 6);
   const rim = new DirectionalLight('#cfe0ff', 0.9);
   rim.position.set(4, 3, -5);
-  scene.add(hemi, key, rim, ...sky.objects, ...tower.objects, ...effects.objects);
+  scene.add(hemi, key, rim, ...sky.objects, ...tower.objects, ...effects.objects, ...bloom.objects);
 
   const roots = await loadCharacters(characterNames);
   const wardrobe = createWardrobe(roots);
@@ -61,6 +64,9 @@ export async function createRender(container, characterNames) {
   // 展望: blend 0 = 通常、1 = 展望
   const over = { on: false, blend: 0, focus: 0, span: 10, want: { focus: 0, span: 10 } };
   let focus = 0;
+  let rapid = false; // スピード計算中。カメラを、速さが途切れない追い方に変える
+  let focusSpeed = 0;
+  let headroom = 0; // 跳ねても問題カードに隠れないよう、スピード計算中は3体を少し下に置く
   let inspect = null; // 検証用の固定カメラ（?debug=1 の撮影だけが使う）
   const view = { focus: 0, span: 0, widen: 1, overview: false };
   const target = new Vector3();
@@ -97,7 +103,13 @@ export async function createRender(container, characterNames) {
   };
 
   function placeCamera(dt) {
-    focus = damp(focus, tower.height, 3.4, dt);
+    if (rapid) {
+      focusSpeed += (FOLLOW * FOLLOW * (tower.height - focus) - 2 * FOLLOW * focusSpeed) * dt;
+      focus += focusSpeed * dt;
+    } else {
+      focus = damp(focus, tower.height, 3.4, dt);
+    }
+    headroom = damp(headroom, rapid ? (camera.aspect < 1 ? 0.8 : 0.45) : 0, 3, dt);
     over.blend = damp(over.blend, over.on ? 1 : 0, 4.5, dt);
     if (over.blend < 0.002 && !over.on) over.blend = 0;
     over.span = damp(over.span, over.want.span, 8, dt);
@@ -108,7 +120,7 @@ export async function createRender(container, characterNames) {
     const need = solo ? Math.max(4.7, 3.4 / aspect) : Math.max(5.9, (SIDE_X * 2 + 1.65) / aspect);
     const span = Math.exp(lerp(Math.log(need), Math.log(over.span), over.blend));
     // 3体を画面のやや下に置き、上側を数字カードのために空ける
-    const y = lerp(focus + 0.62 + need * (aspect < 1 ? 0.185 : 0.165), over.focus, over.blend);
+    const y = lerp(focus + headroom + 0.62 + need * (aspect < 1 ? 0.185 : 0.165), over.focus, over.blend);
     const distance = span / 2 / HALF_TAN;
     const sway = Math.sin(time * 0.21) * 0.045;
     target.set(0, y, 0);
@@ -147,6 +159,7 @@ export async function createRender(container, characterNames) {
     actors.update(dt, time, tower, sky.perch, effects);
     wardrobe.update(time);
     effects.update(dt, time, tower.top, roots.hoshinoko.visible ? actors.starFeet() : null);
+    bloom.update(dt, time, tower.top, cam.y, cam.distance * HALF_TAN * camera.aspect * 1.15);
     const halfWidth = (cam.distance / cam.spread + 15) * HALF_TAN * camera.aspect;
     sky.update({ dt, time, focus: cam.y, spread: cam.spread, aspect: camera.aspect, halfWidth, snap: snapSky });
     snapSky = false;
@@ -199,8 +212,11 @@ export async function createRender(container, characterNames) {
       look.setStage(slot.stage, true);
       snapSky = true;
       focus = tower.height;
+      focusSpeed = 0;
       pending = null;
       effects.clear();
+      api.setBurst(false);
+      bloom.clear();
       actors.settle(tower.height);
       api.setAppearance(slot);
       if (over.on) api.setOverview(true);
@@ -224,12 +240,40 @@ export async function createRender(container, characterNames) {
       if (big) effects.celebrate(base + 1);
       return actors.happy({ big, from: base, action: canPlay(action) ? action.id : null });
     },
+    /** スピード計算中は true。積み方とカメラを連続正解向けに切り替える */
+    setRapid(on) {
+      rapid = on;
+      focusSpeed = 0;
+    },
+    /** スピード計算の正解。運ばずにその場で積み、演出の終わりを待たずに次を受けられる */
+    correctRapid({ tower: next, burst }) {
+      const base = tower.height;
+      pending = null;
+      tower.pop(next);
+      effects.burst([0, base + 0.6, 0.6], burst ? 16 : 7, burst ? 3.4 : 2.3);
+      actors.hop();
+      bloom.pulse();
+    },
+    /** 花咲バーストの始まりと終わり */
+    setBurst(on) {
+      bloom.set(on);
+      actors.setBurst(on);
+      if (!on) return;
+      effects.ring([0, tower.height + 0.4, 0], 26, 4.2);
+      effects.burst([0, tower.height + 0.9, 0.5], 40, 4.6);
+    },
+    /** 60秒おわりのお祝い。ブロックは積まない */
+    finale(action) {
+      effects.celebrate(tower.height);
+      return actors.happy({ big: true, from: tower.height, rise: 0, action: canPlay(action) ? action.id : null });
+    },
     /** ブロックを積まずにアクションだけを見せる */
     preview(action) {
       effects.clear();
       return actors.happy({ big: true, from: tower.height, rise: 0, action: canPlay(action) ? action.id : null });
     },
-    incorrect: () => actors.sad(),
+    /** seconds: 落ち込む秒数。省略すると次に setMood が呼ばれるまで */
+    incorrect: (seconds) => actors.sad(seconds),
     /** 検証用。{ yaw, pitch, span, y } のカメラに固定し、空と塔を隠す。null で戻す */
     inspect(next) {
       inspect = next;
@@ -256,8 +300,10 @@ export async function createRender(container, characterNames) {
   const outfits = (wear) => Object.fromEntries(characterNames.map((n) => [n, wear]));
   wardrobe.set(outfits({ ...bare, hat: 'miniCrown', face: 'roundGlasses' }));
   effects.warm(true);
+  bloom.warm(true);
   await renderer.compileAsync(scene, camera);
   effects.warm(false);
+  bloom.warm(false);
   wardrobe.set(outfits(bare));
   return api;
 }

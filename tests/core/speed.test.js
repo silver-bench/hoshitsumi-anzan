@@ -212,6 +212,29 @@ test('レーダー装備時のバースト中は2連続ごとにレア。アイ�
   assert.equal(game.slot.tower[5].gain, 20); // (5 + 5) × 1.3 × 1.5 = 19.5
 });
 
+test('不正解の直後に正解を見せる0.6秒は、次の問題の速さに数えない', () => {
+  const s = createSpeedSession({}, seeded(6));
+  wrong(s);
+  wait(s, 0.6);
+  close(right(s).seconds, 0);
+  wait(s, 0.6);
+  close(right(s).seconds, 0.6);
+});
+
+test('結果の獲得高度は、アイテムとバーストを含む今回ぶんの合計', () => {
+  const { game, log, record } = gameAt(300, { items: { plus: 'pebble', boost: null } });
+  record('speed:end');
+  for (const n of [8, 3]) {
+    const before = game.slot.altitude;
+    game.startSpeed({ op: 'add', level: 1 });
+    for (let i = 0; i < n; i++) answerSpeed(game);
+    answerSpeed(game, false);
+    game.endSet();
+    assert.ok(log.at(-1).gained > n * 3);
+    assert.equal(log.at(-1).gained, game.slot.altitude - before);
+  }
+});
+
 test('60秒で終わり、演算×難易度別の自己ベストをスロット別に保存する', () => {
   const { game, storage, log, record } = gameAt(0);
   record('speed:end');
