@@ -24,6 +24,7 @@ async function boot() {
       next: () => game.next(),
       end: () => game.endSet(),
       overview: (on) => render?.setOverview(on),
+      preview: (action) => render?.preview(action),
     },
   });
 
@@ -34,17 +35,20 @@ async function boot() {
     special = null;
     if (!answer) return;
     const big = milestone || answer.exactZero || answer.combo % 5 === 0;
-    render.correct({ tower: game.slot.tower, combo: answer.combo, big, onLand: sound.land });
+    const seconds = render.correct({
+      tower: game.slot.tower, combo: answer.combo, big, onLand: sound.land,
+      action: big ? game.pickAction() : null, // 節目・ぴったり0・5れんぞくのごほうび
+    });
     if (big) sound.fanfare();
     else sound.correct(answer.combo);
-    timer = milestone ? 3.1 : big ? 2.7 : 1.6;
+    timer = Math.max(milestone ? 3.1 : big ? 2.7 : 1.6, big ? seconds : 0);
   }
 
   game.on('answer:correct', (e) => { if (special) special.answer = e; });
   game.on('milestone', () => { if (special) special.milestone = true; });
 
   render = await createRender(ui.stage, CHARACTERS);
-  game.on('layer', ({ layer }) => render.setLayer(layer));
+  game.on('stage', ({ stage }) => render.setStage(stage));
   game.on('answer:incorrect', () => render.incorrect());
   game.on('slot', () => render.showSlot(game.slot));
   game.on('appearance', (e) => render.setAppearance(e));

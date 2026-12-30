@@ -1,14 +1,14 @@
 // 画面と入力。ゲームは公開APIとイベントだけを使い、描画の内部には触れない。
-import { isEndless, MILESTONE, MODE_LABELS, MODES, normalizeSettings, PRESETS } from '../core/index.js';
+import { isEndless, MODE_LABELS, MODES, normalizeSettings, PRESETS, roadmapProgress } from '../core/index.js';
 import { choices, h } from './dom.js';
-import { createDrawer, layerName, setSizeLabel } from './drawer.js';
+import { createDrawer, meters, setSizeLabel, stageName } from './drawer.js';
 import './style.css';
 
 const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', 'del', '0', 'ok'];
 const MAX_INPUT = 6;
 
 /**
- * actions: { start(settings), submit(text), next(), end(), overview(on) }
+ * actions: { start(settings), submit(text), next(), end(), overview(on), preview(action) }
  */
 export function createUI({ root, game, sound, actions }) {
   // 次のセットに使う設定。開始するまで保存されない
@@ -41,7 +41,8 @@ export function createUI({ root, game, sound, actions }) {
   const tools = h('div', { class: 'tools' }, soundButton, overviewButton, menuButton);
 
   const card = h('div', { class: 'card', 'aria-live': 'off' });
-  const stage = h('section', { class: 'stage', 'aria-label': 'ゲーム画面' }, card, tools);
+  const toast = h('div', { class: 'toast', role: 'status' });
+  const stage = h('section', { class: 'stage', 'aria-label': 'ゲーム画面' }, card, toast, tools);
 
   const keypad = h('div', { class: 'keypad' }, KEYS.map((k) => {
     const label = k === 'del' ? 'けす' : k === 'ok' ? 'OK' : k;
@@ -59,6 +60,7 @@ export function createUI({ root, game, sound, actions }) {
     game, draft,
     onStart: () => start(),
     onEnd: () => actions.end(),
+    onPreview: (action) => actions.preview(action),
     onToggle: (open) => {
       root.classList.toggle('drawer-open', open);
       if (open) setOverview(false);
@@ -78,9 +80,9 @@ export function createUI({ root, game, sound, actions }) {
 
   function renderInfo() {
     const { slot, settings, result } = game;
-    altitude.replaceChildren(String(slot.altitude), h('small', {}, 'm'));
-    layerText.textContent = layerName(slot.layer);
-    gauge.style.width = `${slot.altitude % MILESTONE}%`;
+    altitude.replaceChildren(meters(slot.altitude), h('small', {}, 'm'));
+    layerText.textContent = stageName(slot.stage);
+    gauge.style.width = `${roadmapProgress(slot.altitude).ratio * 100}%`; // 次の節目までの進み
     comboText.textContent = slot.combo >= 2 ? `${slot.combo}れんぞく` : '';
     const n = result.answered + (game.phase === 'correct' || game.phase === 'confirm' ? 0 : 1);
     progress.textContent = isHome() ? `ブロック ${slot.tower.length}こ` : isEndless(settings) ? `${n}問め` : `${n} / ${settings.setSize}問`;
@@ -96,9 +98,8 @@ export function createUI({ root, game, sound, actions }) {
       h('p', { class: 'detail' }, detail),
       h('button', { type: 'button', class: 'primary start', onclick: () => start() }, game.phase === 'complete' ? 'もういちど' : 'スタート'),
       h('div', { class: 'links' },
-        h('button', { type: 'button', class: 'plain', onclick: () => drawer.set(true, 'settings') }, 'せってい'),
-        h('button', { type: 'button', class: 'plain', onclick: () => drawer.set(true, 'dress') }, 'きせかえ'),
-        h('button', { type: 'button', class: 'plain', onclick: () => drawer.set(true, 'slots') }, 'セーブ')),
+        [['settings', 'せってい'], ['dress', 'きせかえ'], ['items', 'アイテム'], ['actions', 'アクション']].map(([id, label]) =>
+          h('button', { type: 'button', class: 'plain', onclick: () => drawer.set(true, id) }, label))),
       !game.persistent && h('p', { class: 'warn' }, 'このブラウザでは記録を保存できません'));
     for (const c of [...home.childNodes]) if (c.nodeType === 3) c.remove();
   }
@@ -107,6 +108,21 @@ export function createUI({ root, game, sound, actions }) {
     card.className = `card ${kind}`;
     card.replaceChildren(...children.filter(Boolean));
   };
+
+  // --- 解放のお祝い。1問で複数届いたら1枚にまとめ、数字の表示が始まる前に消す ---
+  const REWARD_NAMES = { part: 'きせかえ', item: 'アイテム', action: 'アクション', trophy: 'トロフィー' };
+  let toastTimer = 0;
+  function hideToast() {
+    clearTimeout(toastTimer);
+    toast.classList.remove('show');
+  }
+  function celebrate({ type, label, autoEquipped }) {
+    if (!toast.classList.contains('show')) toast.replaceChildren(h('strong', {}, '🎉 あたらしく かいほう！'));
+    toast.append(h('span', {}, h('small', {}, REWARD_NAMES[type]), label, autoEquipped && h('small', {}, 'そうびしたよ')));
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 6000);
+  }
 
   function showInput() {
     setCard('answer', h('p', {}, 'こたえは？'), h('output', { class: input ? '' : 'empty' }, input || '？'));
@@ -187,6 +203,7 @@ export function createUI({ root, game, sound, actions }) {
     root.dataset.phase = phase;
     if (phase === 'ready') {
       input = '';
+      hideToast();
       setOverview(false);
       sound.ready();
       setCard('ready', h('p', {}, 'よーく みてね'));
@@ -214,16 +231,18 @@ export function createUI({ root, game, sound, actions }) {
   });
   game.on('flash:blank', ({ index }) => setCard('flash blank', dots(index)));
 
-  game.on('answer:correct', ({ answer, block, combo, exactZero }) => {
+  game.on('answer:correct', ({ answer, block, combo, exactZero, breakdown }) => {
     const rare = { crystal: 'クリスタル', aurora: 'オーロラ', galaxy: 'ギンガ' }[block.rarity];
     setCard('good',
       h('p', { class: 'cheer' }, exactZero ? 'ぴったり 0！' : combo >= 5 ? 'すごい！' : 'せいかい！'),
       h('p', { class: 'gain' }, `${answer}`, h('span', {}, `+${block.gain}m`)),
+      breakdown.activeItems.length > 0 && h('p', { class: 'bonus' }, '（アイテムボーナス!）',
+        h('small', {}, `きほん ${breakdown.base}${breakdown.itemBonus ? ` ＋${breakdown.itemBonus}` : ''}${breakdown.boost > 1 ? ` ×${breakdown.boost}` : ''}`)),
       rare && h('p', { class: 'extra' }, `${rare}ブロック ゲット`));
     renderInfo();
   });
-  game.on('milestone', ({ altitude: m }) => card.append(h('p', { class: 'extra' }, `${m}m とっぱ！`)));
-  game.on('unlock', ({ label }) => card.append(h('p', { class: 'extra' }, `きせかえ「${label}」かいほう`)));
+  game.on('milestone', ({ altitude: m }) => card.append(h('p', { class: 'extra' }, `${meters(m)}m とっぱ！`)));
+  game.on('reward', celebrate);
 
   game.on('answer:incorrect', ({ given, answer, expression }) => {
     confirmAt = performance.now();
@@ -247,6 +266,7 @@ export function createUI({ root, game, sound, actions }) {
   });
 
   game.on('slot', () => {
+    hideToast();
     draft.value = game.slot.settings;
     renderHome();
     renderInfo();

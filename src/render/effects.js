@@ -1,11 +1,11 @@
-// 紙吹雪の星、クリスタル魔法陣、光の帯、足元の影。すべて最初に作って使い回す。
+// 紙吹雪と花火の星、クリスタル魔法陣、光の帯、光の筋（ビーム・流星の尾）、足元の影。すべて最初に作って使い回す。
 import {
-  BufferGeometry, Color, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, InstancedMesh, Matrix4, Mesh,
-  MeshBasicMaterial, OctahedronGeometry, PlaneGeometry, Quaternion, ShaderMaterial, Vector3, Euler,
+  BufferGeometry, Color, CylinderGeometry, DoubleSide, DynamicDrawUsage, Float32BufferAttribute, InstancedMesh, Matrix4, Mesh,
+  MeshBasicMaterial, OctahedronGeometry, PlaneGeometry, Quaternion, ShaderMaterial, Vector2, Vector3, Euler,
 } from 'three';
 import { ramp } from './util.js';
 
-const MAX = 150;
+const MAX = 260;
 const COLORS = ['#ffd35a', '#ff8fc0', '#7be0ff', '#a9f0c8', '#c3a6ff', '#ffffff'].map((c) => new Color(c));
 
 const circleFragment = /* glsl */ `
@@ -45,6 +45,26 @@ void main() {
   vec3 col = mix(pow(hue, vec3(1.8)), vec3(1.), smoothstep(.25, 0., abs(vUv.y - .5)) * .7);
   gl_FragColor = vec4(col, body * edge * .85);
   #include <colorspace_fragment>
+}`;
+const beamFragment = /* glsl */ `
+uniform float uTime, uK, uHue; varying vec2 vUv;
+void main() {
+  float flow = .5 + .5 * sin((uHue > .5 ? 1. - vUv.y : vUv.y) * 34. - uTime * 22.);
+  vec3 comet = mix(vec3(1., .55, .75), vec3(1., .95, .7), vUv.y);
+  vec3 col = uHue > .5 ? mix(vec3(1., .74, .3), vec3(1., .97, .8), flow) : comet;
+  float fade = uHue > .5 ? .3 + .3 * flow : pow(vUv.y, 1.4) * .75;
+  gl_FragColor = vec4(col, fade * uK * smoothstep(0., .06, vUv.y));
+  #include <colorspace_fragment>
+}`;
+// 円筒の両端を、毎フレーム渡される2点と半径に合わせる
+const beamVertex = /* glsl */ `
+uniform vec3 uFrom, uTo; uniform vec2 uRadius; varying vec2 vUv;
+void main() {
+  vUv = uv; // uv.y: 1 = from 側
+  vec3 d = normalize(uTo - uFrom), s = normalize(cross(d, vec3(.13, .21, 1.))), u = cross(s, d);
+  float t = 1. - uv.y;
+  vec3 p = mix(uFrom, uTo, t) + (s * position.x + u * position.z) * mix(uRadius.x, uRadius.y, t);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
 }`;
 const uvVertex = /* glsl */ `
 varying vec2 vUv;
@@ -89,6 +109,17 @@ export function createEffects() {
   ribbon.renderOrder = 4;
   const magic = [floor, halo, ribbon];
 
+  const beam = new Mesh(new CylinderGeometry(1, 1, 1, 20, 1, true), new ShaderMaterial({
+    vertexShader: beamVertex, fragmentShader: beamFragment, transparent: true, depthWrite: false, side: DoubleSide,
+    uniforms: {
+      uTime: uniforms.uTime, uK: { value: 0 }, uHue: { value: 0 },
+      uFrom: { value: new Vector3() }, uTo: { value: new Vector3(0, 1, 0) }, uRadius: { value: new Vector2(1, 1) },
+    },
+  }));
+  beam.frustumCulled = false;
+  beam.renderOrder = 4;
+  beam.visible = false;
+
   const shadow = new Mesh(plane, new ShaderMaterial({
     vertexShader: uvVertex, transparent: true, depthWrite: false,
     uniforms: { uAlpha: { value: 0 } },
@@ -113,19 +144,47 @@ void main() { gl_FragColor = vec4(.16, .12, .35, smoothstep(1., .1, length(vUv *
   const e = new Euler();
   const s = new Vector3();
   const LENGTH = 2.6;
+  const spawn = (origin, velocity, extra) => {
+    if (bits.length >= MAX) return;
+    bits.push({ p: new Vector3(...origin), v: velocity, spin: Math.random() * 9, t: 0, life: 0.9 + Math.random() * 0.9, size: 0.6 + Math.random() * 0.9, gravity: 5.2, drag: 1.1, ...extra });
+  };
 
   return {
-    objects: [...magic, shadow, confetti],
+    objects: [...magic, beam, shadow, confetti],
     burst(origin, count, power) {
-      for (let i = 0; i < count && bits.length < MAX; i++) {
+      for (let i = 0; i < count; i++) {
         const a = Math.random() * Math.PI * 2;
         const v = power * (0.45 + Math.random() * 0.75);
-        bits.push({
-          p: origin.clone(),
-          v: new Vector3(Math.cos(a) * v, v * (0.5 + Math.random() * 0.9), Math.sin(a) * v * 0.7),
-          spin: Math.random() * 9, t: 0, life: 0.9 + Math.random() * 0.9, size: 0.6 + Math.random() * 0.9,
-        });
+        spawn(origin, new Vector3(Math.cos(a) * v, v * (0.5 + Math.random() * 0.9), Math.sin(a) * v * 0.7));
       }
+    },
+    /** 水平に広がる星の輪 */
+    ring(origin, count, speed) {
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        spawn(origin, new Vector3(Math.cos(a) * speed, 0.35, Math.sin(a) * speed), { gravity: 0.6, drag: 1.8, life: 0.8, size: 0.95 });
+      }
+    },
+    /** 球状に開く花火 */
+    firework(origin, seed) {
+      const n = 34;
+      for (let i = 0; i < n; i++) {
+        const y = 1 - (2 * (i + 0.5)) / n;
+        const r = Math.sqrt(1 - y * y);
+        const a = i * 2.4 + seed;
+        spawn(origin, new Vector3(Math.cos(a) * r, y, Math.sin(a) * r).multiplyScalar(i % 2 ? 3.6 : 2.5), { gravity: 1.1, drag: 1.9, life: 1.15 + (i % 3) * 0.12, size: 1.15 });
+      }
+    },
+    /** 光の筋。null で消す */
+    beam(b) {
+      beam.visible = !!b;
+      if (!b) return;
+      const u = beam.material.uniforms;
+      u.uFrom.value.set(...b.from);
+      u.uTo.value.set(...b.to);
+      u.uRadius.value.set(b.r0, b.r1);
+      u.uK.value = b.k;
+      u.uHue.value = b.hue;
     },
     celebrate(top) {
       life = 0;
@@ -136,10 +195,11 @@ void main() { gl_FragColor = vec4(.16, .12, .35, smoothstep(1., .1, length(vUv *
     clear() {
       life = Infinity;
       bits.length = 0;
+      beam.visible = false;
     },
     /** コンパイル用に一度だけ全部表示する */
     warm(on) {
-      for (const o of magic) o.visible = on;
+      for (const o of [...magic, beam]) o.visible = on;
       confetti.visible = on;
     },
     update(dt, time, top, starFeet) {
@@ -162,8 +222,8 @@ void main() { gl_FragColor = vec4(.16, .12, .35, smoothstep(1., .1, length(vUv *
           bits.splice(i, 1);
           continue;
         }
-        b.v.y -= 5.2 * dt;
-        b.v.multiplyScalar(Math.exp(-1.1 * dt));
+        b.v.y -= b.gravity * dt;
+        b.v.multiplyScalar(Math.exp(-b.drag * dt));
         b.p.addScaledVector(b.v, dt);
       }
       confetti.count = bits.length;

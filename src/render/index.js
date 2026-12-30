@@ -1,6 +1,6 @@
 // 描画の公開API。ゲームの状態は渡された値を読むだけで、書き換えない。
 import {
-  DirectionalLight, HemisphereLight, MathUtils, NeutralToneMapping, PerspectiveCamera, PMREMGenerator,
+  Color, DirectionalLight, HemisphereLight, MathUtils, NeutralToneMapping, PerspectiveCamera, PMREMGenerator,
   Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -30,6 +30,7 @@ export async function createRender(container, characterNames) {
   const sky = createSky(look);
   const tower = createTower(look);
   const effects = createEffects();
+  let snapSky = true; // 読込・スロット切替の直後は、空の目印も即座に切り替える
 
   const pmrem = new PMREMGenerator(renderer);
   const room = new RoomEnvironment();
@@ -60,6 +61,7 @@ export async function createRender(container, characterNames) {
   // 展望: blend 0 = 通常、1 = 展望
   const over = { on: false, blend: 0, focus: 0, span: 10, want: { focus: 0, span: 10 } };
   let focus = 0;
+  let inspect = null; // 検証用の固定カメラ（?debug=1 の撮影だけが使う）
   const view = { focus: 0, span: 0, widen: 1, overview: false };
   const target = new Vector3();
 
@@ -121,7 +123,15 @@ export async function createRender(container, characterNames) {
     view.span = view.overview ? Math.round(span) : 0;
     // 高い塔が糸のように細くならないよう、引いたときは太らせる
     view.widen = view.overview ? Math.max(1, span / 38) : 1;
-    return { y, spread: Math.max(1, span / 14) };
+    if (inspect) {
+      const d = inspect.span / 2 / HALF_TAN;
+      target.set(0, tower.height + inspect.y, 0);
+      camera.position.set(Math.sin(inspect.yaw) * d, target.y + d * inspect.pitch, Math.cos(inspect.yaw) * d);
+      camera.near = 0.3;
+      camera.lookAt(target);
+      camera.updateProjectionMatrix();
+    }
+    return { y, spread: Math.max(1, span / 14), distance };
   }
 
   function update(dt) {
@@ -130,14 +140,16 @@ export async function createRender(container, characterNames) {
     const cam = placeCamera(dt);
     const landed = tower.update(dt, time, view);
     if (landed) {
-      effects.burst(new Vector3(0, tower.top + 0.1, 0.5), pending?.count ?? 14, pending?.power ?? 2.4);
+      effects.burst([0, tower.top + 0.1, 0.5], pending?.count ?? 14, pending?.power ?? 2.4);
       pending?.onLand?.();
       pending = null;
     }
-    actors.update(dt, time, tower, sky.perch);
+    actors.update(dt, time, tower, sky.perch, effects);
     wardrobe.update(time);
     effects.update(dt, time, tower.top, roots.hoshinoko.visible ? actors.starFeet() : null);
-    sky.update({ time, focus: cam.y, spread: cam.spread, aspect: camera.aspect });
+    const halfWidth = (cam.distance / cam.spread + 15) * HALF_TAN * camera.aspect;
+    sky.update({ dt, time, focus: cam.y, spread: cam.spread, aspect: camera.aspect, halfWidth, snap: snapSky });
+    snapSky = false;
     renderer.render(scene, camera);
   }
 
@@ -171,6 +183,9 @@ export async function createRender(container, characterNames) {
     clampOver();
   }, { passive: false });
 
+  /** 演じるキャラが画面にいるか。いなければ、いつものお祝いにする */
+  const canPlay = (action) => !!action && (action.actor === 'all' || display === 'all' || action.actor === display);
+
   const api = {
     update,
     watchPace,
@@ -181,7 +196,8 @@ export async function createRender(container, characterNames) {
     /** 読込・スロット切替時。演出なしで現在の状態に合わせる */
     showSlot(slot) {
       tower.set(slot.tower);
-      look.setLayer(slot.layer, true);
+      look.setStage(slot.stage, true);
+      snapSky = true;
       focus = tower.height;
       pending = null;
       effects.clear();
@@ -189,23 +205,37 @@ export async function createRender(container, characterNames) {
       api.setAppearance(slot);
       if (over.on) api.setOverview(true);
     },
-    setAppearance({ equipped, charDisplay }) {
+    setAppearance({ outfit, charDisplay }) {
       display = charDisplay;
       actors.setDisplay(charDisplay);
-      wardrobe.set(equipped);
+      wardrobe.set(outfit);
     },
-    setLayer: (index) => look.setLayer(index, false),
+    setStage: (index) => look.setStage(index, false),
     setMood: (mood) => actors.setMood(mood),
-    /** 正解。big のときはトボドリが魔法陣と光の帯を出す */
-    correct({ tower: next, combo, big, onLand }) {
+    /**
+     * 正解。big のときはトボドリが魔法陣と光の帯を出し、action（{ id, actor }）があれば演じる。
+     * 戻り値: 演出の秒数
+     */
+    correct({ tower: next, combo, big, action = null, onLand }) {
       const base = tower.height;
       const from = actors.pickup(base);
       pending = { count: big ? 60 : 16 + Math.min(combo, 6) * 3, power: big ? 4.4 : 2.7, onLand };
       tower.deliver(next, from);
-      actors.happy({ big, combo, from: base });
       if (big) effects.celebrate(base + 1);
+      return actors.happy({ big, from: base, action: canPlay(action) ? action.id : null });
+    },
+    /** ブロックを積まずにアクションだけを見せる */
+    preview(action) {
+      effects.clear();
+      return actors.happy({ big: true, from: tower.height, rise: 0, action: canPlay(action) ? action.id : null });
     },
     incorrect: () => actors.sad(),
+    /** 検証用。{ yaw, pitch, span, y } のカメラに固定し、空と塔を隠す。null で戻す */
+    inspect(next) {
+      inspect = next;
+      for (const o of [...sky.objects, ...tower.objects]) o.layers.set(next ? 1 : 0);
+      scene.background = next ? new Color('#d8dbe6') : null;
+    },
     setOverview(on) {
       over.on = on;
       touches.clear();
@@ -221,8 +251,13 @@ export async function createRender(container, characterNames) {
   };
 
   // 初回の引っかかりを防ぐため、隠れている演出も含めて先にコンパイルする
+  // 着せ替えの素材（不透明・半透明）と色変えも、1組だけ着せてコンパイルする
+  const bare = { color: 'basic', hat: 'none', face: 'none', back: 'none' };
+  const outfits = (wear) => Object.fromEntries(characterNames.map((n) => [n, wear]));
+  wardrobe.set(outfits({ ...bare, hat: 'miniCrown', face: 'roundGlasses' }));
   effects.warm(true);
   await renderer.compileAsync(scene, camera);
   effects.warm(false);
+  wardrobe.set(outfits(bare));
   return api;
 }

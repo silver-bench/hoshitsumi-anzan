@@ -220,6 +220,10 @@ export function createTower(look) {
       flight = { t: 0, from };
       dirty = true;
     },
+    /** 着地の衝撃だけを与える */
+    bump() {
+      bounce.velocity = -3.1;
+    },
     /** 戻り値: このフレームで積み終えたら true */
     update(dt, time, view) {
       uniforms.uTime.value = time;

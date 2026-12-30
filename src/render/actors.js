@@ -1,6 +1,7 @@
 // 3体の動き。全身は Root、表情と手足は直下パーツを動かす。
-// 毎フレーム「待機の姿勢 + 進行中のリアクション」を組み立て直すので、途中で切り替わっても崩れない。
+// 毎フレーム「待機の姿勢 + 進行中のリアクション + 追加アクション（actions.js）」を組み立て直すので、途中で切り替わっても崩れない。
 import { Euler, Quaternion, Vector3 } from 'three';
+import { SHOWS } from './actions.js';
 import { clamp01, damp, lerp, ramp } from './util.js';
 
 const LID_CLOSED = 1.2; // +70°（約1.22）以内
@@ -24,7 +25,7 @@ function createBody(root) {
     begin() {
       for (const [p, v] of base) {
         p.position.copy(v);
-        if (p.name !== 'Hat' && p.type !== 'Group') p.rotation.set(0, 0, 0);
+        if (p.name !== 'Wear') p.rotation.set(0, 0, 0);
       }
       for (const k of Object.keys(pose)) pose[k] = 0;
     },
@@ -89,7 +90,7 @@ export function createActors(roots) {
   magnet.emissiveIntensity = 0;
 
   let show = 'all';
-  let act = null; // { kind: 'happy' | 'sad', t, big, combo, base }
+  let act = null; // { kind: 'happy' | 'sad', t, time, big, base, rise, show, cue }
   let sad = 0;
   let mood = 'idle'; // idle | watch（数字を見上げる）| think
   let ground = 0;
@@ -105,8 +106,11 @@ export function createActors(roots) {
       mood = next;
       if (act?.kind === 'sad') act = null;
     },
-    happy({ big, combo, from }) {
-      act = { kind: 'happy', t: 0, big, combo, base: from };
+    /** from: 積む前の高さ。rise: 足元に入るブロックの数（プレビューは0）。戻り値: 演出の秒数 */
+    happy({ big, from, rise = 1, action = null }) {
+      const show = SHOWS[action] ?? null;
+      act = { kind: 'happy', t: 0, time: show?.time ?? (big ? 2.7 : 1.7), big, base: from, rise, show, cue: 0 };
+      return act.time;
     },
     sad() {
       act = { kind: 'sad', t: 0 };
@@ -123,11 +127,14 @@ export function createActors(roots) {
       return new Vector3(-3.6, top + 2.2, 0.1);
     },
 
-    update(dt, time, tower, perch) {
+    /** fx: 光と紙吹雪（effects.js） */
+    update(dt, time, tower, perch, fx) {
       if (act) {
         act.t += dt;
-        if (act.kind === 'happy' && act.t > (act.big ? 2.7 : 1.7)) act = null;
+        if (act.kind === 'happy' && act.t > act.time) act = null;
       }
+      const routine = act?.show;
+      while (routine && act.cue < routine.cues.length && routine.cues[act.cue][0] <= act.t) routine.cues[act.cue++][1](fx, tower, tower.top);
       const happy = act?.kind === 'happy' ? act.t : -1;
       const big = happy >= 0 && act.big;
       sad = damp(sad, act?.kind === 'sad' ? 1 : 0, 6, dt);
@@ -137,7 +144,8 @@ export function createActors(roots) {
       const solo = show !== 'all';
       const breathe = Math.sin(time * 1.9);
       const look = mood === 'watch' ? [-0.16, 0] : mood === 'think' ? [-0.05, Math.sin(time * 0.9) * 0.14] : [0, Math.sin(time * 0.45) * 0.1];
-      const joy = happy >= 0 ? 1 - ramp(happy, big ? 2.2 : 1.25, big ? 2.7 : 1.7) : 0;
+      const joy = happy >= 0 ? 1 - ramp(happy, act.time - 0.48, act.time) : 0;
+      const stage = (x0) => ({ t: happy, top, solo, x0, time });
       const face = (shift) => ({
         lid: happy >= 0 ? LID_OPEN * joy : LID_SAD * sad,
         look: sad > 0.3 ? [0.16, shift * 0.5] : happy >= 0 ? [-0.05, 0] : look,
@@ -159,13 +167,13 @@ export function createActors(roots) {
           const air = happy > 0.12 && u < 1;
           pose.squash = -0.16 * crouch;
           if (air) {
-            pose.y = lerp(act.base, act.base + 1, ramp(u, 0, 1)) + 4 * (big ? 1.4 : 1.15) * u * (1 - u);
+            pose.y = lerp(act.base, act.base + act.rise, ramp(u, 0, 1)) + 4 * (big ? 1.4 : 1.15) * u * (1 - u);
             pose.rx = -Math.PI * 2 * ramp(u, 0.08, 0.92);
             pose.squash = 0.07 * bump(u, 0, 1);
           } else if (u >= 1) {
             const s = happy - 0.98;
             pose.squash = -0.2 * Math.exp(-s * 6) * Math.cos(s * 17);
-            pose.y = top + Math.abs(Math.sin(s * 6.5)) * 0.2 * joy;
+            pose.y = top + (routine ? 0 : Math.abs(Math.sin(s * 6.5)) * 0.2 * joy);
           }
           const lift = ramp(happy, 0.1, 0.3) * joy;
           p.Arm_L.rotation.z = lift * 2 + Math.sin(happy * 19) * 0.16 * lift;
@@ -173,6 +181,7 @@ export function createActors(roots) {
           p.Leg_L.rotation.x = air ? -0.5 * bump(u, 0, 1) : 0;
           p.Leg_R.rotation.x = air ? 0.35 * bump(u, 0, 1) : 0;
         }
+        routine?.star?.(star, stage(0));
         pose.rx += sad * 0.13;
         pose.ry += shake * 0.24;
         pose.squash -= sad * 0.05;
@@ -208,13 +217,17 @@ export function createActors(roots) {
           } else {
             pose.x += carry * 0.35;
           }
-          pose.y += carry * 0.3 + (happy > 0.98 ? Math.abs(Math.sin((happy - 0.98) * 7)) * 0.16 * joy : 0);
+          pose.y += carry * 0.3 + (happy > 0.98 && !routine ? Math.abs(Math.sin((happy - 0.98) * 7)) * 0.16 * joy : 0);
           pose.rz -= carry * 0.34;
-          p.Magnet.rotation.z -= carry * 0.3 - Math.sin(happy * 42) * 0.05 * glow;
+          // 帽子をかぶっているときは、磁石をその側へ倒さない
+          const lean = robo.root.userData.wear.hat ? 0 : 0.3;
+          p.Magnet.rotation.z -= carry * lean - Math.sin(happy * 42) * 0.05 * glow;
           const cheer = ramp(happy, 0.85, 1.05) * joy;
-          p.Arm_L.rotation.z += carry * 1.3 + cheer * 1.5;
+          p.Arm_L.rotation.z += carry * 1.3 + cheer * (lean ? 1.5 : 1.3);
           p.Arm_R.rotation.z -= carry * 0.5 + cheer * 1.5;
         }
+        routine?.robo?.(robo, stage(x0));
+        if (routine === SHOWS.magnetBeam) glow = Math.max(glow, joy);
         magnet.emissiveIntensity = glow * 1.1;
         pose.y -= sad * 0.12;
         pose.rx += sad * 0.16;
@@ -253,6 +266,7 @@ export function createActors(roots) {
         }
         p.Wing_L.rotation.z = wing;
         p.Wing_R.rotation.z = -wing;
+        routine?.bird?.(bird, stage(x0));
         pose.rx += sad * 0.15;
         pose.ry += shake * 0.22;
         pose.squash -= sad * 0.05;
@@ -262,6 +276,7 @@ export function createActors(roots) {
         bird.end();
         perch.set(x0, home, 0, !solo && visible('tobodori') ? 1 : 0);
       }
+      fx.beam(routine?.beam?.(stage(0), star, robo) || null);
     },
   };
 }

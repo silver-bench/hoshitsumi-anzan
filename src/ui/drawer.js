@@ -1,19 +1,30 @@
-// 管理パネル: 出題設定・着せ替え・セーブ。操作パネルと同じ場所に重ね、3D側は隠さない。
+// 管理パネル: 出題設定・着せ替え・アイテム・アクション・ロードマップ・セーブ。操作パネルと同じ場所に重ね、3D側は隠さない。
 import {
-  CHAR_DISPLAYS, CHARACTERS, ENDLESS, LAYERS, LIMITS, MODE_LABELS, MODES, PRESETS, SET_SIZES, UNLOCKS,
+  ACTION_RANDOM, ACTIONS, CHAR_DISPLAYS, CHARACTERS, ENDLESS, ITEMS, LIMITS, MODE_LABELS, MODES, PART_DEFAULTS, PART_SLOTS,
+  PARTS, PRESETS, ROADMAP, roadmapProgress, SET_SIZES, STAGES, TROPHIES,
 } from '../core/index.js';
 import { choices, h } from './dom.js';
 
 export const CHAR_NAMES = { all: '3体みんな', hoshinoko: 'ホシノコ', tsumirobo: 'ツミロボ', tobodori: 'トボドリ' };
-const LAYER_NAMES = { sunrise: 'あさやけの空', bluesky: 'あおぞら', sunset: 'ピーチの夕やけ', aurora: 'オーロラの空', galaxy: 'ほしの海' };
-export const layerName = (index) => LAYER_NAMES[LAYERS[index]];
+export const stageName = (index) => STAGES[index].label;
+export const meters = (n) => n.toLocaleString('ja-JP');
+const SLOT_NAMES = { color: 'カラー', hat: 'あたま', face: 'かお', back: 'せなか' };
 export const setSizeLabel = (n) => (n === ENDLESS ? 'エンドレス' : `${n}問`);
-const TABS = [['settings', 'せってい'], ['dress', 'きせかえ'], ['slots', 'セーブ']];
+const TABS = [['settings', 'せってい'], ['dress', 'きせかえ'], ['items', 'アイテム'], ['actions', 'アクション'], ['road', 'ロードマップ'], ['slots', 'セーブ']];
 
-export function createDrawer({ game, draft, onStart, onEnd, onToggle }) {
+/** 効果の説明。数値は core の定義から作る */
+function itemEffect({ bonus, zeroBonus, comboFrom, comboBonus, multiplier, shortensRare }) {
+  if (zeroBonus) return `こたえが 0なら +${zeroBonus}m、ほかは +${bonus}m`;
+  if (comboFrom) return `${comboFrom}れんぞくから +${comboBonus}m`;
+  if (shortensRare) return `高さ ${multiplier}倍 ＋ レアブロックが 出やすい`;
+  return multiplier ? `高さ ${multiplier}倍` : `いつでも +${bonus}m`;
+}
+
+export function createDrawer({ game, draft, onStart, onEnd, onToggle, onPreview }) {
   let tab = 'settings';
   let open = false;
   let dressing = CHARACTERS[0];
+  let slotTab = PART_SLOTS[0];
   let deleting = 0; // 削除の確認中のスロット
   let opener = null;
 
@@ -36,6 +47,19 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle }) {
       },
     });
     return h('label', { class: 'slider' }, h('span', {}, label, value), input);
+  }
+
+  /** 選択タイル。未解放なら押せず「◯◯mで解放」と出す */
+  function tile({ label, altitude, on, state, detail, icon, pick }) {
+    const ready = altitude <= game.slot.altitude;
+    return h('button', {
+      type: 'button', disabled: !ready, 'aria-pressed': String(on),
+      onclick: () => {
+        pick();
+        render();
+      },
+    }, icon, h('strong', {}, label), detail && h('span', {}, detail),
+    (on || !ready) && h('span', { class: 'state' }, ready ? state : `${meters(altitude)}mで解放`));
   }
 
   const views = {
@@ -67,28 +91,89 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle }) {
 
     dress() {
       const { slot } = game;
+      const wear = slot.outfit[dressing];
+      const none = { id: PART_DEFAULTS[slotTab], label: slotTab === 'color' ? 'もとのいろ' : 'なし', altitude: 0 };
       return [
-        h('h3', {}, 'だれを出す？'),
-        choices('表示するキャラ', CHAR_DISPLAYS.map((c) => [c, CHAR_NAMES[c]]), slot.charDisplay, (c) => {
+        h('div', { class: 'inline' }, h('h3', {}, 'だす'), choices('表示するキャラ', CHAR_DISPLAYS.map((c) => [c, CHAR_NAMES[c]]), slot.charDisplay, (c) => {
           game.setCharDisplay(c);
           if (c !== 'all') dressing = c;
           render();
-        }),
-        h('h3', {}, 'きせかえ'),
-        slot.charDisplay === 'all' && choices('着せ替えるキャラ', CHARACTERS.map((c) => [c, CHAR_NAMES[c]]), dressing, (c) => {
+        }, 'tight')),
+        slot.charDisplay === 'all' && h('div', { class: 'inline' }, h('h3', {}, 'きせる'), choices('着せ替えるキャラ', CHARACTERS.map((c) => [c, CHAR_NAMES[c]]), dressing, (c) => {
           dressing = c;
           render();
-        }),
-        h('div', { class: 'parts' }, UNLOCKS.map(({ id, label, altitude }) => {
-          const ready = slot.unlocked.includes(id);
-          const on = slot.equipped[dressing][id];
-          return h('button', {
-            type: 'button', disabled: !ready, 'aria-pressed': String(on),
-            onclick: () => {
-              game.setEquipped(dressing, id, !on);
-              render();
-            },
-          }, h('strong', {}, label), h('span', {}, ready ? (on ? 'つけている' : 'はずしている') : `${altitude}m で かいほう`));
+        }, 'tight')),
+        choices('着せ替える場所', PART_SLOTS.map((s) => [s, SLOT_NAMES[s]]), slotTab, (s) => {
+          slotTab = s;
+          render();
+        }, 'segment'),
+        h('div', { class: 'parts' }, [none, ...PARTS.filter((p) => p.slot === slotTab)].map((p) =>
+          tile({
+            ...p,
+            icon: slotTab === 'color' ? h('i', { class: `swatch ${p.id}`, 'aria-hidden': 'true' }) : null,
+            on: wear[slotTab] === p.id,
+            state: 'つけている',
+            pick: () => game.setOutfit(dressing, slotTab, p.id),
+          }))),
+      ];
+    },
+
+    items() {
+      const { slot } = game;
+      const group = (itemSlot, title, note) => [
+        h('h3', {}, title, h('small', {}, note)),
+        h('div', { class: 'rows' }, [{ id: null, label: 'なし', altitude: 0 }, ...ITEMS.filter((i) => i.slot === itemSlot)].map((i) =>
+          tile({ ...i, on: slot.items[itemSlot] === i.id, state: 'そうび中', detail: i.id ? itemEffect(i) : 'つけない', pick: () => game.setItem(itemSlot, i.id) }))),
+      ];
+      return [
+        ...group('plus', 'プラス枠', 'せいかいのたびに たす'),
+        ...group('boost', 'ブースト枠', 'たしたあとに かける'),
+        h('p', { class: 'note' }, 'もらえる高さ ＝（きほん ＋ プラス）× ブースト。つぎの せいかいから ききます。'),
+      ];
+    },
+
+    actions() {
+      const { slot } = game;
+      const seen = ({ actor }) => actor === 'all' || slot.charDisplay === 'all' || slot.charDisplay === actor;
+      const list = [{ id: ACTION_RANDOM, label: 'おまかせ', altitude: 0, note: 'かいほうした中から ランダム' }, ...ACTIONS];
+      return [
+        h('p', { class: 'note' }, '5れんぞく・ぴったり0・100mごとの お祝いで 見られます。'),
+        h('div', { class: 'rows' }, list.map((a) => {
+          const ready = a.altitude <= slot.altitude;
+          const row = tile({
+            ...a, on: slot.action === a.id, state: a.actor ? 'お気に入り' : 'えらんでいる',
+            detail: a.note ?? (seen(a) ? CHAR_NAMES[a.actor] : `${CHAR_NAMES[a.actor]}を 出しているときだけ`),
+            pick: () => game.setAction(a.id),
+          });
+          return a.actor && ready
+            ? h('div', { class: 'with-play' }, row, h('button', { type: 'button', class: 'play', disabled: !seen(a), 'aria-label': `${a.label}を見る`, onclick: () => onPreview(a) }, '▶'))
+            : row;
+        })),
+      ];
+    },
+
+    road() {
+      const { altitude, unlocks } = game.slot;
+      const { current, next, ratio } = roadmapProgress(altitude);
+      const [trophy] = TROPHIES;
+      const won = unlocks.trophies.includes(trophy.id);
+      const name = { part: 'きせかえ', item: 'アイテム', action: 'アクション', trophy: 'トロフィー' };
+      return [
+        h('div', { class: `trophy${won ? ' won' : ''}` },
+          h('span', { class: 'cup', 'aria-hidden': 'true' }, '🏆'),
+          h('div', {}, h('strong', {}, trophy.label), h('span', {}, won ? 'おめでとう！ ホシツミ天球に とうたつ' : `あと ${meters(trophy.altitude - altitude)}m`))),
+        h('div', { class: 'journey' },
+          h('p', {}, h('span', {}, 'いま ', h('b', {}, `${meters(altitude)}m`)), next && h('span', {}, 'つぎ ', h('b', {}, `${meters(next.altitude)}m`))),
+          h('div', { class: 'gauge', role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': Math.floor(ratio * 100), 'aria-label': 'つぎの節目までの進み' },
+            h('i', { style: `width:${ratio * 100}%` })),
+          h('p', { class: 'note' }, next ? `あと ${meters(next.altitude - altitude)}m` : 'すべての空を かいほうしました。塔は まだまだ のびます')),
+        h('ol', { class: 'road' }, [...ROADMAP].reverse().map((step) => {
+          const done = altitude >= step.altitude;
+          return h('li', { class: done ? (step === current ? 'here' : 'done') : step === next ? 'next' : 'locked' },
+            h('b', {}, `${meters(step.altitude)}m`),
+            h('div', {},
+              step.sky && h('strong', {}, step.sky.label),
+              step.unlocks.map((u) => h('span', {}, `${name[u.type]}: ${u.label}`))));
         })),
       ];
     },
@@ -102,7 +187,7 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle }) {
           return h('div', { class: `slot${current ? ' current' : ''}` },
             h('div', {},
               h('strong', {}, `スロット ${s.slot}`),
-              h('span', {}, empty ? 'まだ つんでいません' : `${s.altitude}m ・ ${s.blocks}こ ・ ${layerName(s.layer)}`),
+              h('span', {}, empty ? 'まだ つんでいません' : `${meters(s.altitude)}m ・ ${s.blocks}こ ・ ${stageName(s.stage)}`),
               s.status === 'recovered' && h('span', { class: 'warn' }, 'こわれたデータから復旧しました')),
             deleting === s.slot
               ? h('div', { class: 'slot-actions' },
@@ -120,9 +205,12 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle }) {
   };
 
   function render() {
+    // 選び直しで一覧の位置とフォーカスを失わない
+    const at = [...body.querySelectorAll('button')].indexOf(document.activeElement);
     tabs.replaceChildren(...TABS.map(([id, label]) =>
       h('button', { type: 'button', 'aria-pressed': String(id === tab), onclick: () => { tab = id; deleting = 0; render(); body.scrollTop = 0; } }, label)));
     body.replaceChildren(...views[tab]().flat().filter(Boolean));
+    if (at >= 0) body.querySelectorAll('button')[at]?.focus({ preventScroll: true });
   }
 
   function set(next, nextTab = tab) {
