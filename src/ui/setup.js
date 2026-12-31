@@ -1,18 +1,20 @@
-// あそびかた2択と、スピード計算の設定項目。開始画面とメニューの両方で使う。
-import { SPEED_LEVELS, SPEED_OP_LABELS, SPEED_OPS } from '../core/index.js';
+// あそびかた3択と、スピード計算・とけいよみの設定項目。開始画面とメニューの両方で使う。
+import { CLOCK_LEVELS, SPEED_LEVELS, SPEED_OP_LABELS, SPEED_OPS } from '../core/index.js';
 import { choices, h } from './dom.js';
 
 const KEY = 'hoshitsumi:play';
 export const KINDS = [
   { id: 'flash', icon: '⚡', label: 'フラッシュ暗算', note: 'きえる かずを おぼえて たす' },
   { id: 'speed', icon: '🌸', label: 'スピード計算', note: '60びょう 花咲バースト' },
+  { id: 'clock', icon: '🕒', label: 'とけいよみ', note: 'じかん せいげん なし' },
 ];
 const OP_NAMES = { add: 'たし', sub: 'ひき', mul: 'かけ', div: 'わり', mix: 'ミックス' };
 
 /** 前回えらんだあそびかた（セーブデータではなく、この端末の好み） */
 export function readKind() {
   try {
-    return localStorage.getItem(KEY) === 'speed' ? 'speed' : 'flash';
+    const saved = localStorage.getItem(KEY);
+    return KINDS.some((k) => k.id === saved) ? saved : 'flash';
   } catch {
     return 'flash';
   }
@@ -38,6 +40,10 @@ export const opChoices = (speed, change) =>
 export const levelChoices = (speed, change) =>
   choices('むずかしさ', Object.entries(SPEED_LEVELS).map(([n, l]) => [Number(n), [h('b', {}, n), h('small', {}, l.label)]]),
     speed.level, (level) => change({ level }), 'speed-levels');
+
+export const clockChoices = (current, change) =>
+  choices('むずかしさ', Object.entries(CLOCK_LEVELS).map(([n, l]) => [Number(n), [h('b', {}, n), h('small', {}, l.label)]]),
+    current, change, 'speed-levels clock-levels');
 
 export const autoSwitch = (speed, change) =>
   h('button', {

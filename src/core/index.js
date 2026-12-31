@@ -8,6 +8,8 @@ export { generateSpeedQuestion } from './speedQuestions.js';
 export {
   createSpeedSession, DEFAULT_SPEED_SETTINGS, normalizeSpeedSettings, speedBaseGain, speedRecord,
 } from './speed.js';
+export * from './clock.js';
+export * from './clockInput.js';
 export { createTimeline } from './timeline.js';
 export { altitudeGain, blockRarity, comboPoints, difficultyPoints, layerIndex } from './progress.js';
 export { createSaveStore } from './save.js';

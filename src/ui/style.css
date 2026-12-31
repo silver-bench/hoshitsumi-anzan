@@ -123,7 +123,8 @@ button:disabled { cursor: default; }
 .keypad .del { background: #ffe1dc; border-color: #ffc6be; font: 700 20px/1 var(--round); }
 .keypad .ok { background: #5b4bd6; border-color: #5b4bd6; color: #fff; }
 .keypad .ok:active { background: #4436b4; }
-#app[data-phase="ready"] .keypad, #app[data-phase="flashing"] .keypad, #app:is([data-phase="correct"], [data-phase="countdown"]) .keypad { opacity: .5; }
+#app[data-phase="ready"] .keypad, #app[data-phase="flashing"] .keypad, #app:is([data-phase="correct"], [data-phase="clockCorrect"], [data-phase="countdown"]) .keypad { opacity: .5; }
+.keypad .ok.long { font: 800 clamp(18px, 3vh, 26px)/1 var(--round); }
 
 .home { display: flex; flex-direction: column; justify-content: center; gap: 9px; width: 100%; max-width: 520px; margin: auto; }
 #app:is([data-phase="idle"], [data-phase="complete"]) .keypad { display: none; }
@@ -139,13 +140,16 @@ button:disabled { cursor: default; }
 .links button { flex: 1; font-size: 13px; padding: 0 4px; }
 
 /* --- あそびかた2択とスピード計算の設定 --- */
-.kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.kinds button { min-height: 60px; padding: 4px 2px; border-radius: 18px; background: #fff; border: 3px solid #dcd6f6; line-height: 1.25; }
-.kinds strong { display: block; font-size: 15px; }
-.kinds strong span { margin-right: .2em; }
-.kinds small { font-size: 10.5px; }
+.kinds { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.kinds button { min-height: 60px; padding: 4px 0; white-space: normal; border-radius: 18px; background: #fff; border: 3px solid #dcd6f6; line-height: 1.25; }
+.kinds strong { display: block; font-size: clamp(11px, 3.1vw, 14px); white-space: nowrap; letter-spacing: -.02em; }
+.kinds strong span { display: block; font-size: 1.15em; line-height: 1.15; }
+.kinds small { display: block; font-size: 10px; line-height: 1.2; }
 .kinds .flash[aria-pressed="true"] { background: var(--navy); border-color: var(--gold); color: #fff; }
 .kinds .speed[aria-pressed="true"] { background: #b52f69; border-color: #ffb9d6; color: #fff; }
+.kinds .clock[aria-pressed="true"] { background: #0b6f94; border-color: #9fe3ff; color: #fff; }
+.home.clock .start { background: #0b6f94; }
+.clock-levels small { letter-spacing: -.06em; }
 .shared { text-align: center; font-size: 11.5px; line-height: 1.3; }
 .home.speed .start, .home.after .start { background: #b52f69; }
 .ops button { flex-basis: 0; padding: 0 2px; font-size: 15px; }
@@ -214,6 +218,58 @@ button:disabled { cursor: default; }
 .stats b { font: 800 clamp(24px, 7.4cqmin, 40px)/1.1 var(--digits); font-variant-numeric: tabular-nums; }
 .stats small { font: 700 11px/1 var(--round); margin-left: 2px; }
 .best-note { font-size: 13px; }
+
+/* --- とけいよみ --- */
+.card.clock { flex-direction: row; gap: 10px; width: min(calc(100% - 12px), 560px); max-width: none; padding: 6px 10px; border-radius: 24px; background: rgb(255 255 255 / .95); }
+.card.clock .face { flex: 0 1 auto; align-self: stretch; min-width: 0; aspect-ratio: 1; max-width: 52%; display: flex; align-items: center; }
+.card.clock .side { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(3px, 1.6cqh, 12px); }
+.clock-face { display: block; width: 100%; height: 100%; }
+.clock-face text { text-anchor: middle; dominant-baseline: central; font-family: var(--digits); font-weight: 800; }
+.clock-face .dial { fill: #fffdf6; stroke: #34346b; stroke-width: 4; }
+.clock-face .tick { stroke: #8a88b8; stroke-width: 1.2; }
+.clock-face .tick.five { stroke: #34346b; stroke-width: 3.2; }
+.clock-face .num { font-size: 19px; fill: #28285c; stroke: #fffdf6; stroke-width: 3.5; paint-order: stroke; }
+.clock-face .hand { stroke-linecap: round; }
+.clock-face .hand.hour { stroke: #ff5d70; stroke-width: 11; }
+.clock-face .hand.minute { stroke: #1fa9e8; stroke-width: 5.5; }
+.clock-face .pin { fill: #34346b; }
+.clock-face .hour-zone { fill: rgb(255 111 125 / .26); }
+.clock-face .delta-zone { fill: rgb(60 190 240 / .24); stroke: #1fa9e8; stroke-width: 1.5; stroke-dasharray: 4 3; }
+.clock-face .mark-hour { fill: #ffc4ca; }
+.clock-face .mark-minute { fill: #bfeaff; }
+.clock-face .strong { stroke: #34346b; stroke-width: 2.5; }
+.clock-face .guide-dot { fill: #d9f3ff; }
+.clock-face .guide { font-size: 12px; fill: #06597d; }
+.ask { font-size: clamp(11px, 3.3cqmin, 19px); line-height: 1.25; text-align: center; }
+.ask span { display: inline-block; white-space: nowrap; }
+.ask b { color: #06597d; font-size: 1.15em; }
+.time-answer { display: flex; align-items: center; justify-content: center; gap: clamp(4px, 1.5cqw, 12px); }
+.time-answer > div { display: flex; align-items: baseline; gap: 2px; font-size: clamp(13px, 3.6cqmin, 22px); white-space: nowrap; }
+.box { min-height: 44px; height: clamp(44px, 13cqh, 72px); border-radius: 12px; border: 4px solid; background: #fff; font: 800 clamp(24px, 7.5cqh, 42px)/1 var(--digits); font-variant-numeric: tabular-nums; }
+.box.hour { width: 2.2em; border-color: #ff6f7d; }
+.box.minute { width: 2.2em; border-color: #35b6ee; }
+.box.hour.active { background: #ffe3e6; box-shadow: 0 0 0 3px #ff6f7d; }
+.box.minute.active { background: #dcf3ff; box-shadow: 0 0 0 3px #35b6ee; }
+.box:disabled { color: #65658a; background: #efecf7; }
+.hint { min-height: 44px; padding: 0 16px; border-radius: 99px; background: #fff3cf; border: 2px solid var(--gold); color: #4a3200; font-size: 14px; }
+.hint[aria-pressed="true"] { background: var(--gold); }
+.card.clock.miss-clock { height: auto; min-height: calc(47cqh - 72px); }
+.miss-clock .face { align-self: center !important; height: clamp(120px, 34cqh, 250px); max-width: 44% !important; }
+.miss-clock .side { gap: 4px !important; }
+.miss-clock .cheer { font-size: clamp(16px, 4.6cqmin, 28px); color: #5546c8; }
+.miss-clock .cheer small { display: block; font-size: .62em; color: var(--ink); }
+.right-time { font-size: clamp(13px, 3.4cqmin, 20px); }
+.right-time b { font: 800 1.45em/1.2 var(--digits); color: #d13360; white-space: nowrap; }
+.advice { font-size: clamp(12px, 3cqmin, 18px); line-height: 1.4; text-align: center; word-break: auto-phrase; }
+.card.clock-good .gain { font-size: clamp(22px, 7cqmin, 48px); white-space: nowrap; }
+@media (orientation: portrait) {
+  .card.clock { top: calc(var(--top) + 82px); height: calc(52cqh - 82px - var(--top)); min-height: 150px; }
+  .card.clock.miss-clock { height: auto; }
+}
+@media (orientation: landscape) {
+  .card.clock { height: calc(49cqh - 68px - var(--top)); min-height: 180px; }
+  .card.clock.miss-clock { height: auto; }
+}
 
 /* --- メニュー --- */
 .drawer { z-index: 5; background: var(--cream); display: flex; flex-direction: column; transform: translateY(102%); visibility: hidden; transition: transform .28s ease-out, visibility 0s .28s; padding: 0 var(--right) 0 var(--left); }
@@ -309,7 +365,7 @@ button:disabled { cursor: default; }
   .speed-hud { left: 12px; top: calc(12px + var(--top)); transform: none; width: min(calc(100% - 276px), 560px); }
   .card.speed { height: calc(29cqh - 40px); min-height: 104px; }
   .burst-banner { top: calc(29cqh + 40px); }
-  .kinds strong { font-size: 16px; }
+  .kinds strong { font-size: 13px; }
 }
 @media (orientation: portrait) {
   .card.speed { top: calc(var(--top) + 134px); height: calc(42cqh - 100px - var(--top)); min-height: 84px; }
@@ -327,7 +383,8 @@ button:disabled { cursor: default; }
   .home { gap: 5px; }
   .home .detail, .home .shared, .kinds small { display: none; }
   .kinds button { min-height: 42px; border-radius: 14px; }
-  .kinds strong { font-size: 13px; }
+  .kinds strong { font-size: 11.5px; }
+  .kinds strong span { display: inline; margin-right: .1em; }
   .speed-levels { gap: 4px; }
   .speed-levels small { font-size: 8.5px; letter-spacing: -.04em; }
   .choices.speed-levels button { padding: 0; }
@@ -370,4 +427,17 @@ button:disabled { cursor: default; }
 @media (prefers-reduced-motion: reduce) {
   .drawer, .gauge i, .loading, .toast { transition: none; }
   .card.speed.miss, .speed-hud.hurry .time > b { animation: none; }
+}
+/* とけいよみ: 狭い画面（上の共通指定より後に置く） */
+@media (orientation: portrait) and (max-width: 385px) {
+  .clock-levels small { font-size: 8px; letter-spacing: -.1em; }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  .kinds strong { font-size: 10px; letter-spacing: -.08em; }
+  .choices.clock-levels button { padding: 0; }
+  .kinds strong span { display: none; }
+  .clock-levels small { font-size: 8px; letter-spacing: -.1em; }
+}
+@media (orientation: portrait) and (max-height: 700px) {
+  .home .kinds small { display: none; }
 }

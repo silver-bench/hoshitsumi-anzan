@@ -1,10 +1,11 @@
 // 画面と入力。ゲームは公開APIとイベントだけを使い、描画の内部には触れない。
 import {
-  isEndless, MODE_LABELS, MODES, normalizeSettings, normalizeSpeedSettings, PRESETS, roadmapProgress, speedRecord,
+  CLOCK_LEVELS, formatTime, isEndless, MODE_LABELS, MODES, normalizeSettings, normalizeSpeedSettings, PRESETS, roadmapProgress, speedRecord,
 } from '../core/index.js';
+import { createClockPlay } from './clock.js';
 import { choices, h } from './dom.js';
 import { createDrawer, meters, setSizeLabel, stageName } from './drawer.js';
-import { autoSwitch, kindSwitch, levelChoices, opChoices, readKind, saveKind, speedTitle } from './setup.js';
+import { autoSwitch, clockChoices, kindSwitch, levelChoices, opChoices, readKind, saveKind, speedTitle } from './setup.js';
 import { createSpeedPlay } from './speed.js';
 import './style.css';
 
@@ -13,12 +14,13 @@ const MAX_INPUT = 6;
 const END_GUARD = 900; // ミリ秒。時間切れの瞬間の連打で「もういちど」を押さないようにする
 
 /**
- * actions: { start(settings), submit(text), next(), end(), overview(on), preview(action) }
+ * actions: { start(settings), submit(text), startClock(level), submitClock(time), next(), end(), overview(on), preview(action) }
  */
 export function createUI({ root, game, sound, actions }) {
   // 次のセットに使う設定。開始するまで保存されない
   const draft = {
-    kind: readKind(), // 'flash' | 'speed'
+    kind: readKind(), // 'flash' | 'speed' | 'clock'
+    clock: game.slot.clock.level,
     value: game.slot.settings,
     speed: game.slot.speed.settings,
     setKind(kind) {
@@ -32,6 +34,10 @@ export function createUI({ root, game, sound, actions }) {
     },
     change(changes) {
       draft.value = normalizeSettings({ ...draft.value, ...changes });
+      if (isHome()) renderHome();
+    },
+    changeClock(level) {
+      draft.clock = level;
       if (isHome()) renderHome();
     },
     changeSpeed(changes) {
@@ -77,6 +83,7 @@ export function createUI({ root, game, sound, actions }) {
       renderTools();
     },
   });
+  let clockPlay = null; // テンキーを作ったあとで用意する
   const stage = h('section', { class: 'stage', 'aria-label': 'ゲーム画面' }, speedPlay.hud, speedPlay.banner, card, toast, tools);
 
   const keypad = h('div', { class: 'keypad' }, KEYS.map((k) => {
@@ -91,6 +98,15 @@ export function createUI({ root, game, sound, actions }) {
   // 連打によるダブルタップズームと、遅れて届く click を止める（音の解除は window 側で先に済む）
   keypad.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   const home = h('div', { class: 'home' });
+  const okButton = keypad.querySelector('.ok');
+  clockPlay = createClockPlay({
+    game, sound, setCard,
+    setOkLabel: (label) => {
+      okButton.textContent = label;
+      okButton.classList.toggle('long', label.length > 2);
+    },
+    submit: (time) => actions.submitClock(time),
+  });
   const panel = h('section', { class: 'panel', 'aria-label': '操作パネル' }, keypad, home);
 
   const drawer = createDrawer({
@@ -115,7 +131,7 @@ export function createUI({ root, game, sound, actions }) {
     soundButton.setAttribute('aria-pressed', String(sound.on));
     overviewButton.setAttribute('aria-pressed', String(overview));
     overviewButton.textContent = overview ? 'もどる' : 'てんぼう';
-    overviewButton.disabled = game.phase === 'flashing' || game.phase === 'ready' || game.phase === 'correct' || game.phase === 'speed' || speedPlay.counting;
+    overviewButton.disabled = game.phase === 'flashing' || game.phase === 'ready' || game.phase === 'correct' || game.phase === 'clockCorrect' || game.phase === 'speed' || speedPlay.counting;
   }
 
   function renderInfo() {
@@ -129,8 +145,14 @@ export function createUI({ root, game, sound, actions }) {
       comboText.textContent = combo >= 2 ? `${combo}れんぞく` : '';
       return;
     }
-    // 保存されるコンボはフラッシュ暗算だけのもの
-    comboText.textContent = slot.combo >= 2 && !(isHome() && draft.kind === 'speed') ? `${slot.combo}れんぞく` : '';
+    if (game.clock) {
+      progress.textContent = `せいかい ${game.clock.correct}もん`;
+      comboText.textContent = slot.clock.combo >= 2 ? `${slot.clock.combo}れんぞく` : '';
+      return;
+    }
+    // コンボはモード別。スピード計算のぶんは保存しない
+    const combo = isHome() && draft.kind === 'speed' ? 0 : isHome() && draft.kind === 'clock' ? slot.clock.combo : slot.combo;
+    comboText.textContent = combo >= 2 ? `${combo}れんぞく` : '';
     const n = result.answered + (game.phase === 'correct' || game.phase === 'confirm' ? 0 : 1);
     progress.textContent = isHome() ? `ブロック ${slot.tower.length}こ` : isEndless(settings) ? `${n}問め` : `${n} / ${settings.setSize}問`;
   }
@@ -149,6 +171,15 @@ export function createUI({ root, game, sound, actions }) {
       h('div', { class: 'go' },
         h('button', { type: 'button', class: 'primary start', onclick: () => start() }, '60びょう スタート'),
         autoSwitch(s, draft.changeSpeed)),
+    ];
+  }
+
+  function clockForm() {
+    const level = draft.clock;
+    return [
+      clockChoices(level, draft.changeClock),
+      h('p', { class: 'detail' }, `1もん +${CLOCK_LEVELS[level].base}m ・ ゆっくり かんがえよう`),
+      h('button', { type: 'button', class: 'primary start', onclick: () => start() }, 'とけいよみ スタート'),
     ];
   }
 
@@ -175,7 +206,7 @@ export function createUI({ root, game, sound, actions }) {
       : [
         kindSwitch(draft.kind, draft.setKind),
         h('p', { class: 'shared' }, '高さ・空・キャラ・アイテムは どちらも いっしょ'),
-        ...(draft.kind === 'speed' ? speedForm() : flashForm()),
+        ...(draft.kind === 'speed' ? speedForm() : draft.kind === 'clock' ? clockForm() : flashForm()),
       ];
     home.className = `home ${speedResult ? 'after' : draft.kind}`;
     home.replaceChildren(...parts, links(), ...(game.persistent ? [] : [h('p', { class: 'warn' }, 'このブラウザでは記録を保存できません')]));
@@ -234,7 +265,8 @@ export function createUI({ root, game, sound, actions }) {
       speedPlay.countdown(draft.speed);
     } else {
       speedPlay.cancel();
-      actions.start(draft.value);
+      if (draft.kind === 'clock') actions.startClock(draft.clock);
+      else actions.start(draft.value);
     }
   }
 
@@ -245,7 +277,11 @@ export function createUI({ root, game, sound, actions }) {
       speedPlay.press(k);
       return;
     }
-    if (game.phase === 'confirm') {
+    if (game.phase === 'clock') {
+      clockPlay.press(k);
+      return;
+    }
+    if (game.phase === 'confirm' || game.phase === 'clockConfirm') {
       if (k === 'ok') next();
       return;
     }
@@ -274,7 +310,7 @@ export function createUI({ root, game, sound, actions }) {
     }
     if (drawer.open) return;
     if (/^[0-9]$/.test(e.key)) {
-      if (game.phase === 'speed' && e.repeat) return; // 押しっぱなしで次の問題を誤答しない
+      if ((game.phase === 'speed' || game.phase === 'clock') && e.repeat) return; // 押しっぱなしで次の問題を誤答しない
       press(e.key);
     } else if (e.key === 'Backspace' || e.key === 'Delete') {
       e.preventDefault();
@@ -309,7 +345,13 @@ export function createUI({ root, game, sound, actions }) {
   game.on('phase', ({ phase }) => {
     speedPlay.cancel();
     root.dataset.phase = phase;
-    if (phase === 'ready') {
+    clockPlay.reset();
+    if (phase === 'clock') {
+      hideToast();
+      setOverview(false);
+      sound.ready();
+      clockPlay.show();
+    } else if (phase === 'ready') {
       input = '';
       hideToast();
       setOverview(false);
@@ -354,7 +396,33 @@ export function createUI({ root, game, sound, actions }) {
     renderInfo();
   });
   game.on('milestone', ({ altitude: m }) => {
-    if (game.phase === 'correct') card.append(h('p', { class: 'extra' }, `${meters(m)}m とっぱ！`));
+    if (game.phase === 'correct' || game.phase === 'clockCorrect') card.append(h('p', { class: 'extra' }, `${meters(m)}m とっぱ！`));
+  });
+  game.on('clock:correct', ({ answer, block, combo, breakdown }) => {
+    const rare = { crystal: 'クリスタル', aurora: 'オーロラ', galaxy: 'ギンガ' }[block.rarity];
+    setCard('good clock-good',
+      h('p', { class: 'cheer' }, combo >= 5 ? 'すごい！' : 'せいかい！'),
+      h('p', { class: 'gain' }, formatTime(answer), h('span', {}, `+${block.gain}m`)),
+      breakdown.activeItems.length > 0 && h('p', { class: 'bonus' }, '（アイテムボーナス!）',
+        h('small', {}, `きほん ${breakdown.base}${breakdown.itemBonus ? ` ＋${breakdown.itemBonus}` : ''}${breakdown.boost > 1 ? ` ×${breakdown.boost}` : ''}`)),
+      rare && h('p', { class: 'extra' }, `${rare}ブロック ゲット`));
+    renderInfo();
+  });
+  game.on('clock:incorrect', (e) => {
+    confirmAt = performance.now();
+    clockPlay.showMiss(e, next);
+    sound.wrong();
+    renderInfo();
+  });
+  game.on('clock:end', ({ answered, correct, gained }) => {
+    if (answered === 0) {
+      showTitle('また あそぼうね');
+      return;
+    }
+    setCard('result',
+      h('p', { class: 'cheer' }, answered === correct ? 'ぜんもん せいかい！' : 'おつかれさま！'),
+      h('p', { class: 'score' }, h('b', {}, String(correct)), ` / ${answered}問`),
+      h('p', { class: 'extra' }, `+${meters(gained)}m つみました`));
   });
   game.on('speed:correct', renderInfo);
   game.on('speed:incorrect', renderInfo);
@@ -411,6 +479,7 @@ export function createUI({ root, game, sound, actions }) {
     hideToast();
     draft.value = game.slot.settings;
     draft.speed = game.slot.speed.settings;
+    draft.clock = game.slot.clock.level;
     renderHome();
     renderInfo();
   });

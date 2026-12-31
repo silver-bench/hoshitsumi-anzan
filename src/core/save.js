@@ -1,4 +1,5 @@
 // 3スロットのセーブ。ストレージが壊れていても使えなくても例外を外へ出さない。
+import { normalizeClockData } from './clock.js';
 import { BLOCK_MODES, CHAR_DISPLAYS, RARITIES, SLOT_COUNT } from './config.js';
 import { autoEquipItems, NO_ITEMS, normalizeItems } from './items.js';
 import { legacyEquipped, normalizeAction, normalizeOutfit, outfitFromLegacy } from './outfit.js';
@@ -20,8 +21,8 @@ const isCount = (v) => Number.isSafeInteger(v) && v >= 0;
 
 // 版2のブロックは1個3文字: 種別×6+レア度（36進1桁）と高度（36進2桁）。1万個で約30KB
 const KINDS = 6;
-/** 1ブロックの高度の上限。計算上の最大は90m */
-const MAX_GAIN = 100;
+/** 1ブロックの高度の上限。計算上の最大は とけいよみ Lv.5 の 113m */
+const MAX_GAIN = 200;
 
 const encodeTower = (tower) =>
   tower
@@ -89,6 +90,7 @@ function normalizeSlot(raw) {
     charDisplay: CHAR_DISPLAYS.includes(src.charDisplay) ? src.charDisplay : 'all',
     settings: normalizeSettings(src.settings),
     speed: normalizeSpeedData(src.speed),
+    clock: normalizeClockData(src.clock),
   });
 }
 
@@ -107,6 +109,8 @@ const serialize = (d) =>
     charDisplay: d.charDisplay,
     settings: d.settings,
     speed: d.speed,
+    // 既定値のままなら書かない（とけいよみ追加前のセーブと同じ文字列になり、復旧扱いにしない）
+    clock: d.clock.level === 1 && d.clock.combo === 0 ? undefined : d.clock,
   });
 
 /** 版1の書き出し。読み込んだ版1が無傷だったかの照合にだけ使う */

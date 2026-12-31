@@ -20,7 +20,9 @@ async function boot() {
     root, game, sound,
     actions: {
       start: (settings) => game.startSet(settings),
-      submit: (text) => submit(text),
+      submit: (text) => submit(() => game.submitAnswer(text)),
+      startClock: (level) => game.startClock({ level }),
+      submitClock: (time) => submit(() => game.submitClock(time)),
       next: () => game.next(),
       end: () => game.endSet(),
       overview: (on) => render?.setOverview(on),
@@ -28,9 +30,9 @@ async function boot() {
     },
   });
 
-  function submit(text) {
+  function submit(judge) {
     special = { answer: null, milestone: false };
-    game.submitAnswer(text);
+    judge();
     const { answer, milestone } = special;
     special = null;
     if (!answer) return;
@@ -45,11 +47,13 @@ async function boot() {
   }
 
   game.on('answer:correct', (e) => { if (special) special.answer = e; });
+  game.on('clock:correct', (e) => { if (special) special.answer = e; });
   game.on('milestone', () => { if (special) special.milestone = true; });
 
   render = await createRender(ui.stage, CHARACTERS);
   game.on('stage', ({ stage }) => render.setStage(stage));
   game.on('answer:incorrect', () => render.incorrect());
+  game.on('clock:incorrect', () => render.incorrect());
   game.on('slot', () => render.showSlot(game.slot));
   game.on('appearance', (e) => render.setAppearance(e));
   // スピード計算: 演出を待たずに次の問題へ進む
@@ -80,7 +84,8 @@ async function boot() {
   game.on('phase', ({ phase }) => {
     if (phase === 'speed') render.setRapid(true);
     else render.setBurst(false);
-    if (phase === 'ready') render.setRapid(false);
+    if (phase === 'ready' || phase === 'clock') render.setRapid(false);
+    if (phase === 'clock') render.setMood('think');
     if (phase === 'speed') render.setMood('watch');
     if (phase === 'ready') timer = READY_TIME;
     if (phase === 'ready' || phase === 'flashing') render.setMood('watch');
@@ -101,7 +106,7 @@ async function boot() {
     game.setSpeedPaused(ui.paused);
     if (!ui.paused) {
       ui.update(dt);
-      if (game.phase === 'ready' || game.phase === 'correct') {
+      if (game.phase === 'ready' || game.phase === 'correct' || game.phase === 'clockCorrect') {
         timer -= dt;
         if (timer <= 0) {
           if (game.phase === 'ready') game.beginFlash();

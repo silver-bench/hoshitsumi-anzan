@@ -4,7 +4,7 @@ import {
   PARTS, PRESETS, ROADMAP, roadmapProgress, SET_SIZES, STAGES, TROPHIES,
 } from '../core/index.js';
 import { choices, h } from './dom.js';
-import { autoSwitch, kindSwitch, levelChoices, opChoices } from './setup.js';
+import { autoSwitch, clockChoices, kindSwitch, levelChoices, opChoices } from './setup.js';
 
 export const CHAR_NAMES = { all: '3体みんな', hoshinoko: 'ホシノコ', tsumirobo: 'ツミロボ', tobodori: 'トボドリ' };
 export const stageName = (index) => STAGES[index].label;
@@ -101,6 +101,17 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle, onPreview 
     ];
   }
 
+  function clockSettings() {
+    return [
+      h('h3', {}, 'むずかしさ'),
+      clockChoices(draft.clock, (level) => {
+        draft.changeClock(level);
+        render();
+      }),
+      h('p', { class: 'note' }, 'じかん せいげんは ありません。やめるときは「とけいよみを おわる」。'),
+    ];
+  }
+
   const views = {
     settings() {
       const playing = game.phase !== 'idle' && game.phase !== 'complete';
@@ -110,10 +121,10 @@ export function createDrawer({ game, draft, onStart, onEnd, onToggle, onPreview 
           draft.setKind(kind);
           render();
         }),
-        ...(draft.kind === 'speed' ? speedSettings() : flashSettings()),
+        ...(draft.kind === 'speed' ? speedSettings() : draft.kind === 'clock' ? clockSettings() : flashSettings()),
         h('div', { class: 'drawer-actions' },
           h('button', { type: 'button', class: 'primary', onclick: () => { set(false); onStart(); } }, playing ? 'このせっていで はじめから' : 'このせっていで スタート'),
-          playing && h('button', { type: 'button', class: 'plain', onclick: () => { set(false); onEnd(); } }, game.phase === 'speed' ? 'とちゅうで やめる' : 'セットをやめる')),
+          playing && h('button', { type: 'button', class: 'plain', onclick: () => { set(false); onEnd(); } }, game.phase === 'speed' ? 'とちゅうで やめる' : game.clock ? 'とけいよみを おわる' : 'セットをやめる')),
       ];
     },
 

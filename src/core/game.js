@@ -1,4 +1,5 @@
 // ゲーム進行。render / ui はこの公開APIとイベントだけを使う。
+import { CLOCK_LEVELS, clockAdvice, classifyClockMistake, generateClockQuestion, isClockAnswer, normalizeClockLevel } from './clock.js';
 import { CHAR_DISPLAYS, CHARACTERS, LAYERS, SPEED_LEVELS, UNLOCKS } from './config.js';
 import { normalizeItems } from './items.js';
 import {
@@ -18,6 +19,7 @@ import { createTimeline } from './timeline.js';
  * phase: idle → ready → flashing → answering → correct | confirm → ready … → complete
  * confirm は不正解後の「つぎへ」待ち。correct も演出が終わったら next() で進める。
  * スピード計算は startSpeed() で idle / complete → speed → complete（ready などは通らない）。
+ * とけいよみは startClock() で clock → clockCorrect | clockConfirm → next() → clock …。endSet() で complete。
  */
 export function createGame({ store = createSaveStore(), rng = Math.random } = {}) {
   const listeners = new Map();
@@ -31,6 +33,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
   let session = null; // スピード計算の進行中だけ
   let speedGained = 0; // スピード計算1回で積んだ高度
   let recordBefore = null; // スピード計算を始めたときの自己ベスト
+  let clock = null; // とけいよみの進行中だけ { level, question, answered, correct, gained }
 
   const emit = (type, detail = {}) => {
     for (const fn of [...(listeners.get(type) ?? [])]) fn(detail);
@@ -94,6 +97,17 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     emit('phase', { phase });
     emit('speed:end', summary);
   };
+  const askClock = (previous = null) => {
+    clock.question = generateClockQuestion(clock.level, rng, previous);
+    setPhase('clock');
+  };
+  const finishClock = () => {
+    const { level, answered, correct, gained } = clock;
+    clock = null;
+    phase = 'complete';
+    emit('phase', { phase });
+    emit('clock:end', { level, answered, correct, gained });
+  };
   const tickSpeed = (delta) => {
     const current = session;
     for (const type of current.tick(delta)) {
@@ -143,6 +157,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
   };
   const openSlot = (n) => {
     session = null;
+    clock = null;
     slotNumber = n;
     ({ data: slot, status: loadStatus } = store.load(n));
     settings = slot.settings;
@@ -184,6 +199,10 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     get speed() {
       return session?.state ?? null;
     },
+    /** とけいよみの状態（出題・正解数など）。進行中でなければ null */
+    get clock() {
+      return clock && Object.freeze({ ...clock });
+    },
     get persistent() {
       return store.persistent;
     },
@@ -198,6 +217,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     /** セット開始。省略した項目は前回の設定を引き継ぐ */
     startSet(changes = {}) {
       session = null;
+      clock = null;
       settings = normalizeSettings({ ...slot.settings, ...changes });
       commit(Object.freeze({ ...slot, settings }));
       result = { answered: 0, correct: 0 };
@@ -271,6 +291,10 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
 
     /** correct / confirm から次の問題へ。規定数に達していればセット終了 */
     next() {
+      if (phase === 'clockCorrect' || phase === 'clockConfirm') {
+        askClock(clock.question);
+        return true;
+      }
       if (phase !== 'correct' && phase !== 'confirm') return false;
       if (!isEndless(settings) && result.answered >= settings.setSize) finish(true);
       else prepare();
@@ -281,6 +305,10 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     endSet() {
       if (session) {
         finishSpeed(false);
+        return true;
+      }
+      if (clock) {
+        finishClock();
         return true;
       }
       if (phase === 'idle' || phase === 'complete') return false;
@@ -296,6 +324,7 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
       const next = normalizeSpeedSettings({ ...slot.speed.settings, ...changes });
       question = null;
       timeline = null;
+      clock = null;
       commit(Object.freeze({ ...slot, speed: Object.freeze({ ...slot.speed, settings: next }) }));
       recordBefore = speedRecord(slot.speed, next);
       speedGained = 0;
@@ -312,6 +341,68 @@ export function createGame({ store = createSaveStore(), rng = Math.random } = {}
     inputSpeed: (text) => (session ? judgeSpeed(session.input(text)) : null),
     /** 「OK」での答え合わせ。受け付けられなければ null */
     submitSpeed: (text) => (session ? judgeSpeed(session.submit(text)) : null),
+
+    /** とけいよみを始める。時間制限はない。level を省略すると前回のレベル */
+    startClock(changes = {}) {
+      const level = normalizeClockLevel(changes.level ?? slot.clock.level);
+      session = null;
+      question = null;
+      timeline = null;
+      commit(Object.freeze({ ...slot, clock: Object.freeze({ ...slot.clock, level }) }));
+      clock = { level, question: null, answered: 0, correct: 0, gained: 0 };
+      askClock();
+    },
+    /** とけいよみの回答。受け付けられなければ null、それ以外は正誤を返す */
+    submitClock(given) {
+      if (phase !== 'clock') return null;
+      const { hour, minute } = given ?? {};
+      if (!Number.isInteger(hour) || hour < 1 || hour > 12 || !Number.isInteger(minute) || minute < 0 || minute > 59) return null;
+      const asked = clock.question;
+      const { answer } = asked;
+      clock.answered += 1;
+
+      if (!isClockAnswer(given, answer)) {
+        const lostCombo = slot.clock.combo;
+        commit(Object.freeze({ ...slot, clock: Object.freeze({ ...slot.clock, combo: 0 }) }));
+        setPhase('clockConfirm');
+        emit('clock:incorrect', {
+          given: { hour, minute },
+          question: asked,
+          answer,
+          mistake: classifyClockMistake(given, answer),
+          advice: clockAdvice(asked, given),
+          lostCombo,
+        });
+        return false;
+      }
+
+      const combo = slot.clock.combo + 1;
+      const { base, points } = CLOCK_LEVELS[asked.level];
+      const outcome = applyBlock(slot, {
+        mode: 'clock',
+        base,
+        points,
+        combo,
+        answer: null,
+        changes: { clock: Object.freeze({ ...slot.clock, combo }) },
+      });
+      commit(outcome.slot);
+      clock.correct += 1;
+      clock.gained += outcome.block.gain;
+      setPhase('clockCorrect');
+      emit('clock:correct', {
+        question: asked,
+        answer,
+        exactZero: false,
+        block: outcome.block,
+        blockIndex: outcome.slot.tower.length - 1,
+        altitude: outcome.slot.altitude,
+        combo,
+        breakdown: outcome.breakdown,
+      });
+      emitProgress(outcome);
+      return true;
+    },
 
     listSlots: () => store.list(),
     /** スロット切替。進行中のセットは破棄する */

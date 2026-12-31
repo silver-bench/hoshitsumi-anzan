@@ -51,7 +51,7 @@ export const RARITIES = Object.freeze(['glass', 'crystal', 'aurora', 'galaxy']);
 export const SLOT_COUNT = 3;
 
 /** ブロックの出題種別。並び順はセーブデータの番号に対応する。並べ替え禁止、追加は末尾へ（6種まで） */
-export const BLOCK_MODES = Object.freeze(['add', 'sub', 'mix', 'mul', 'div']);
+export const BLOCK_MODES = Object.freeze(['add', 'sub', 'mix', 'mul', 'div', 'clock']);
 
 /** レア確定の間隔（連続正解数）。radar はレア鉱石レーダー装備時 */
 export const RARE_INTERVALS = Object.freeze({

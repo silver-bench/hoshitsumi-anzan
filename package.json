@@ -11,6 +11,7 @@
     "shots": "node scripts/shots.mjs",
     "sheets": "node scripts/sheets.mjs",
     "speed": "node scripts/speed.mjs",
+    "clock": "node scripts/clock.mjs",
     "test": "node --test \"tests/**/*.test.js\""
   },
   "dependencies": {
